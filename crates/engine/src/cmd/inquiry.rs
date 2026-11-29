@@ -510,8 +510,9 @@ pub(super) fn object_area(s: &Session, h: Handle) -> Result<(f64, f64)> {
             (cadcraft_geom::PI * a * b, arc.arc_length_from(0.0, cadcraft_geom::TAU))
         }
         EntityKind::Hatch(hh) => {
-            // Odd parity, as drawn: a loop nested inside an odd number of other loops is an unfilled island.
-            let geoms: Vec<Polyline> = hh.loops.iter().map(|l| Polyline { vertices: l.vertices.clone(), closed: true }).collect();
+            // Odd parity, as drawn, over the loops its style fills (no textbox): a loop nested inside an odd
+            // number of other loops is an unfilled island.
+            let geoms: Vec<Polyline> = hh.filling().into_iter().map(|l| Polyline { vertices: l.vertices.clone(), closed: true }).collect();
             let polys: Vec<Vec<Vec2>> = geoms.iter().map(|g| g.tessellate(1e-3)).collect();
             let mut total = (0.0, 0.0);
             for (i, g) in geoms.iter().enumerate() {

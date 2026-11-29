@@ -233,7 +233,8 @@ fn deg(radians: f64) -> f64 {
 /// counter-clockwise); ellipse {c, major, ratio, start?, end?}; spline {points, closed}; point {at};
 /// text {text, shows? (the Arabic a font drawing Arabic letters for Latin keys shows), at, height,
 /// angle}; block {name, at, angle, scale, box, attributes?, attributes_show?, array?};
-/// dimension {text, at}; leader {points, text?}; hatch {rings, solid, pattern}; region {rings, outer
+/// dimension {text, at}; leader {points, text?}; hatch {rings (the loops it fills: no textbox, as its
+/// style keeps), textboxes? (how many boxes round texts it holds besides), solid, pattern}; region {rings, outer
 /// (each ring's: false for a hole), box}; mline {points}; image
 /// and table {box}; other {type, box}.
 fn item(o: &Opened, e: &Entity, b: &Bounds2, pt: &dyn Fn(Vec2) -> [f64; 2]) -> (Value, usize) {
@@ -357,9 +358,10 @@ fn item(o: &Opened, e: &Entity, b: &Bounds2, pt: &dyn Fn(Vec2) -> [f64; 2]) -> (
             }
         }
         EntityKind::Hatch(h) => {
+            // The loops it fills: not the boxes island detection put round texts, nor those its style leaves out.
             let rings: Vec<Vec<[f64; 2]>> = h
-                .loops
-                .iter()
+                .filling()
+                .into_iter()
                 .map(|l| {
                     let mut ring = Polyline { vertices: l.vertices.clone(), closed: true }.tessellate(tol * 10.0);
                     ring.truncate(CURVE_POINTS);
@@ -368,6 +370,10 @@ fn item(o: &Opened, e: &Entity, b: &Bounds2, pt: &dyn Fn(Vec2) -> [f64; 2]) -> (
                 .collect();
             n = rings.iter().map(Vec::len).sum::<usize>().max(1);
             set("rings", json!(rings));
+            let textboxes = h.loops.iter().filter(|l| l.is_textbox()).count();
+            if textboxes > 0 {
+                set("textboxes", json!(textboxes));
+            }
             set("solid", json!(h.solid));
             if !h.solid {
                 set("pattern", json!(h.pattern));

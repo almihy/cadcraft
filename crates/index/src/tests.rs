@@ -420,8 +420,8 @@ fn filled_and_dashed() -> Drawing {
     d.linetypes.push(cadcraft_doc::Linetype::simple("DASHED", "__ __", &[0.5, -0.25]));
     d.layers.push(cadcraft_doc::Layer { linetype: "DASHED".into(), ..cadcraft_doc::Layer::new("HIDDEN") });
     let v = |x: f64, y: f64, b: f64| PolyVertex::with_bulge(Vec2::new(x, y), b);
-    let square = cadcraft_doc::HatchLoop { vertices: vec![v(20.0, 0.0, 0.0), v(24.0, 0.0, 0.0), v(24.0, 4.0, 0.0), v(20.0, 4.0, 0.0)], outer: true, sources: Vec::new() };
-    let hole = cadcraft_doc::HatchLoop { vertices: vec![v(21.0, 2.0, 1.0), v(23.0, 2.0, 1.0)], outer: false, sources: Vec::new() };
+    let square = cadcraft_doc::HatchLoop { flags: 0, vertices: vec![v(20.0, 0.0, 0.0), v(24.0, 0.0, 0.0), v(24.0, 4.0, 0.0), v(20.0, 4.0, 0.0)], outer: true, sources: Vec::new() };
+    let hole = cadcraft_doc::HatchLoop { flags: 0, vertices: vec![v(21.0, 2.0, 1.0), v(23.0, 2.0, 1.0)], outer: false, sources: Vec::new() };
     let hatch = cadcraft_doc::Hatch {
         pattern: "SOLID".into(),
         solid: true,
@@ -486,7 +486,7 @@ fn a_region_is_its_loops_everywhere() {
     let mut d = Drawing::new_metric();
     d.header.set_i64("INSUNITS", 6);
     let v = |x: f64, y: f64| PolyVertex::new(Vec2::new(x, y));
-    let outer = cadcraft_doc::HatchLoop { vertices: vec![v(0.0, 0.0), v(3.0, 0.0), v(3.0, 1.0), v(0.0, 1.0)], outer: true, sources: Vec::new() };
+    let outer = cadcraft_doc::HatchLoop { flags: 0, vertices: vec![v(0.0, 0.0), v(3.0, 0.0), v(3.0, 1.0), v(0.0, 1.0)], outer: true, sources: Vec::new() };
     d.add(&Space::Model, on("WALLS"), EntityKind::Region(cadcraft_doc::Region { loops: vec![outer], acis: None })).unwrap();
     let o = Opened::new(d);
     assert_eq!(o.summary()["kinds"]["region"], 1);
@@ -499,4 +499,34 @@ fn a_region_is_its_loops_everywhere() {
     let l = o.lines(&json!({})).unwrap();
     assert_eq!(l["segs"]["WALLS"].as_array().unwrap().len(), 4);
     assert!(l["left_out"].as_object().unwrap().is_empty());
+}
+
+#[test]
+fn a_hatch_fills_no_textbox() {
+    let mut d = Drawing::new_metric();
+    d.header.set_i64("INSUNITS", 6);
+    let v = |x: f64, y: f64| PolyVertex::new(Vec2::new(x, y));
+    let strip = cadcraft_doc::HatchLoop { flags: 7, vertices: vec![v(0.0, 0.0), v(7.6, 0.0), v(7.6, 0.2), v(0.0, 0.2)], outer: true, sources: Vec::new() };
+    let boxed = cadcraft_doc::HatchLoop { flags: 9, vertices: vec![v(1.0, 5.0), v(1.8, 5.0), v(1.8, 5.87), v(1.0, 5.87)], outer: true, sources: Vec::new() };
+    let hatch = cadcraft_doc::Hatch {
+        pattern: "SOLID".into(),
+        solid: true,
+        loops: vec![strip, boxed],
+        scale: 1.0,
+        angle: 0.0,
+        associative: false,
+        style: 1,
+        elevation: 0.0,
+        gradient: None,
+        origin: Vec2::ZERO,
+        background: None,
+        pattern_lines: Vec::new(),
+    };
+    d.add(&Space::Model, on("WALLS"), EntityKind::Hatch(hatch)).unwrap();
+    let o = Opened::new(d);
+    let l = o.lines(&json!({"fills": true})).unwrap();
+    assert_eq!(l["fill_segs"]["WALLS"].as_array().unwrap().len(), 4, "the strip only, not the box round a text");
+    let item = &ask(&o, json!({"kinds": ["hatch"]}))["items"][0];
+    assert_eq!(item["rings"].as_array().unwrap().len(), 1);
+    assert_eq!(item["textboxes"], 1);
 }

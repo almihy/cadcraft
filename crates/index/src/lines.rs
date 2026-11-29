@@ -46,7 +46,8 @@ pub struct LinesParams {
     /// given as the edges of the triangles it is filled by, as a program that draws fills as
     /// meshes shows it; without it a solid, like every fill, is left out.
     pub solids: bool,
-    /// Whether the outlines of fills (a hatch's boundary loops, a solid's edges) are given, apart
+    /// Whether the outlines of fills (the loops a hatch fills: no textbox, as its island style keeps;
+    /// a solid's edges) are given, apart
     /// from the lines (`fill_segs`, `fill_arcs`); without it they are left out and counted.
     pub fills: bool,
     /// Whether each line says if it is drawn in a broken linetype (one whose pattern has gaps:
@@ -456,7 +457,8 @@ impl Walk<'_> {
             EntityKind::Hatch(h) if self.fills => {
                 if self.takes(at.layer) {
                     let fill = At { fill: true, ..*at };
-                    for l in &h.loops {
+                    // What it fills: no textbox loop, and the loops its island style keeps.
+                    for l in h.filling() {
                         for seg in (Polyline { vertices: l.vertices.clone(), closed: true }).segments() {
                             self.prim(Prim::Seg(seg), handle, &fill, "hatch", &m);
                         }

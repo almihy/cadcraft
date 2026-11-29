@@ -43,8 +43,9 @@ pub use query::Query;
 /// What this reader reads of a file, by number: raised whenever it reads more or otherwise (a pack
 /// and summary made by an older one are made again from the file). Each summary says it
 /// (`reader`). 2: other programs' regions read as their loops (format 2 packs), the line export's
-/// fills and linetypes.
-pub const READER: u32 = 2;
+/// fills and linetypes. 3: a hatch's textbox loops (the boxes island detection put round texts) and
+/// the loops its island style leaves out bound nothing filled.
+pub const READER: u32 = 3;
 
 /// Past this many millimetres from the origin (20 km) a drawing lies in a real grid, and is given
 /// out less an offset (as Arqiflow's engine frame does: `engine/frame.py`, `FAR`).

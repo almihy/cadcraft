@@ -73,7 +73,7 @@ pub fn region_from_doc(doc: &SatDocument) -> Option<Region> {
             let l = SatLoop::from_record(doc.resolve(lp)?)?;
             let vertices = body.ring(doc, &l, &mut total)?;
             if vertices.len() >= 2 {
-                loops.push(HatchLoop { vertices, outer: true, sources: Vec::new() });
+                loops.push(HatchLoop { flags: 0, vertices, outer: true, sources: Vec::new() });
             }
             lp = l.next_loop();
         }

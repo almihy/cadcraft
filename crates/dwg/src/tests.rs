@@ -148,7 +148,7 @@ fn kinds() -> Vec<EntityKind> {
         EntityKind::Hatch(Hatch {
             pattern: "SOLID".into(),
             solid: true,
-            loops: vec![HatchLoop { vertices: vec![pv(0.0, 0.0, 0.0), pv(5.0, 0.0, 0.4), pv(5.0, 5.0, 0.0), pv(0.0, 5.0, 0.0)], outer: true, sources: Vec::new() }],
+            loops: vec![HatchLoop { flags: 0, vertices: vec![pv(0.0, 0.0, 0.0), pv(5.0, 0.0, 0.4), pv(5.0, 5.0, 0.0), pv(0.0, 5.0, 0.0)], outer: true, sources: Vec::new() }],
             scale: 1.0,
             angle: 0.0,
             associative: false,

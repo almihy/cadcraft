@@ -960,7 +960,7 @@ pub fn hatch(hx: &ae::Hatch, cm: &mut Common) -> EntityKind {
             verts.pop();
         }
         let sources: Vec<Handle> = path.boundary_handles.iter().filter(|b| !b.is_null()).take(4096).map(|b| h(*b)).collect();
-        loops.push(HatchLoop { vertices: verts, outer: flags & 1 != 0, sources });
+        loops.push(HatchLoop { flags: flags & !3, vertices: verts, outer: flags & 1 != 0, sources });
     }
     let solid = hx.is_solid || pattern.eq_ignore_ascii_case("SOLID");
     let (scale, angle) = (hx.pattern_scale, hx.pattern_angle);

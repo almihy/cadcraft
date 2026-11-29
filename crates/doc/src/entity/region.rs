@@ -69,7 +69,7 @@ pub struct RegionProps {
 impl Region {
     /// A region bounded by one closed loop.
     pub fn from_loop(vertices: Vec<PolyVertex>) -> Region {
-        Region { loops: vec![HatchLoop { vertices, outer: true, sources: Vec::new() }], acis: None }
+        Region { loops: vec![HatchLoop { flags: 0, vertices, outer: true, sources: Vec::new() }], acis: None }
     }
 
     /// The ACIS body that is still this region's geometry, and how far the region was moved since
@@ -232,7 +232,7 @@ mod tests {
         let mut vertices: Vec<PolyVertex> =
             (0..n).map(|k| PolyVertex::new(Vec2::new(c - half + 2.0 * half * k as f64 / n as f64, c - half))).collect();
         vertices.extend([Vec2::new(c + half, c - half), Vec2::new(c + half, c + half), Vec2::new(c - half, c + half)].map(PolyVertex::new));
-        HatchLoop { vertices, outer, sources: Vec::new() }
+        HatchLoop { flags: 0, vertices, outer, sources: Vec::new() }
     }
 
     #[test]

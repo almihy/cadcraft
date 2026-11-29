@@ -24,7 +24,7 @@ pub(super) fn hatch(tags: &[Tag], t: &T) -> Option<EntityKind> {
             verts.pop();
         }
         let sources = boundary_sources(tags, &mut i);
-        loops.push(HatchLoop { vertices: verts, outer, sources });
+        loops.push(HatchLoop { flags: u32::try_from(flags).unwrap_or(0) & !3, vertices: verts, outer, sources });
     }
     let solid = solid || pattern.eq_ignore_ascii_case("SOLID");
     let (scale, angle) = (t.fd(41, 1.0), t.fd(52, 0.0).to_radians());

@@ -136,6 +136,8 @@ pub fn fill_loops(h: &Hatch, tol: f64) -> Vec<Vec<Vec2>> {
     let mut loops: Vec<Vec<Vec2>> = h
         .loops
         .iter()
+        // A box island detection put round a text bounds nothing filled.
+        .filter(|l| !l.is_textbox())
         .filter(|l| seen.insert(canonical_key(&l.vertices)))
         .map(|l| Polyline { vertices: l.vertices.clone(), closed: true }.tessellate_within(tol, &mut budget))
         .collect();
@@ -675,8 +677,34 @@ mod tests {
     use cadcraft_geom::PolyVertex;
 
     #[test]
+    fn a_textbox_loop_is_not_filled() {
+        let sq = |x: f64, flags: u32| HatchLoop {
+            flags,
+            vertices: [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].iter().map(|(a, b)| PolyVertex::new(Vec2::new(a + x, *b))).collect(),
+            outer: true,
+            sources: vec![],
+        };
+        let hatch = Hatch {
+            origin: Vec2::ZERO,
+            pattern: "SOLID".into(),
+            solid: true,
+            loops: vec![sq(0.0, 7), sq(5.0, 9)],
+            scale: 1.0,
+            angle: 0.0,
+            associative: false,
+            style: 1,
+            elevation: 0.0,
+            gradient: None,
+            background: None,
+            pattern_lines: Vec::new(),
+        };
+        assert_eq!(fill_loops(&hatch, 1e-3).len(), 1);
+    }
+
+    #[test]
     fn fill_loops_deduplicates_coincident_loops() {
         let loop1 = HatchLoop {
+            flags: 0,
             vertices: vec![
                 PolyVertex::new(Vec2::new(0.0, 0.0)),
                 PolyVertex::new(Vec2::new(10.0, 0.0)),

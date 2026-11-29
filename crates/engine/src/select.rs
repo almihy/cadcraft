@@ -722,7 +722,7 @@ mod hatch_pattern_pick_tests {
 
     fn square(lo: f64, hi: f64, outer: bool) -> HatchLoop {
         let vertices = [(lo, lo), (hi, lo), (hi, hi), (lo, hi)].iter().map(|&(x, y)| PolyVertex::new(Vec2::new(x, y))).collect();
-        HatchLoop { vertices, outer, sources: Vec::new() }
+        HatchLoop { flags: 0, vertices, outer, sources: Vec::new() }
     }
 
     fn ansi31_hatch(loops: Vec<HatchLoop>) -> Drawing {
@@ -786,6 +786,7 @@ mod hatch_pattern_pick_tests {
     #[test]
     fn solid_hatch_is_picked_inside_its_fill_not_its_bounding_rectangle() {
         let tri = HatchLoop {
+            flags: 0,
             vertices: [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)].iter().map(|&(x, y)| PolyVertex::new(Vec2::new(x, y))).collect(),
             outer: true,
             sources: Vec::new(),

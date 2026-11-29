@@ -704,7 +704,8 @@ fn put_hatch(x: &mut ae::Hatch, h: &cadcraft_doc::Hatch, n: Vec3) {
         .loops
         .iter()
         .map(|l| {
-            let mut flags = ae::BoundaryPathFlags::new();
+            // The flags the file had (a textbox stays one), the loop written as a polyline.
+            let mut flags = if l.flags != 0 { ae::BoundaryPathFlags::from_bits(l.flags) } else { ae::BoundaryPathFlags::new() };
             flags.set_polyline(true);
             flags.set_external(l.outer);
             ae::BoundaryPath {

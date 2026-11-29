@@ -109,6 +109,7 @@ fn sample() -> Drawing {
             pattern: "ANSI31".into(),
             solid: false,
             loops: vec![HatchLoop {
+                flags: 0,
                 vertices: vec![PolyVertex::new(Vec2::ZERO), PolyVertex::new(Vec2::new(2.0, 0.0)), PolyVertex::new(Vec2::new(2.0, 2.0))],
                 outer: true,
                 sources: Vec::new(),
@@ -2382,7 +2383,7 @@ fn gradient_sample() -> (Drawing, Vec<Option<Gradient>>) {
         let h = Hatch {
             pattern: "SOLID".into(),
             solid: true,
-            loops: vec![HatchLoop { vertices: square.clone(), outer: true, sources: Vec::new() }],
+            loops: vec![HatchLoop { flags: 0, vertices: square.clone(), outer: true, sources: Vec::new() }],
             scale: 1.0,
             angle: 0.0,
             associative: false,
@@ -3718,4 +3719,46 @@ fn solid_hatch_keeps_angle_scale_and_double_flag() {
     assert!(f("52").is_some_and(|a| (a - 30.0).abs() < 1e-9), "{h:?}");
     assert!(f("41").is_some_and(|s| (s - 2.0).abs() < 1e-12), "{h:?}");
     assert_eq!(group(h, "77"), Some("0"), "{h:?}");
+}
+
+/// A hatch loop's boundary flags (DXF 92) go back out as read: a derived loop stays derived, a textbox one, in
+/// DXF and DWG (the external and polyline flags the writer works out).
+#[test]
+fn hatch_loop_flags_roundtrip() {
+    let mut d = sample();
+    let flags: Vec<u32> = vec![4, 8];
+    let sq = |x: f64, f: u32| HatchLoop {
+        flags: f,
+        vertices: [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)].iter().map(|(a, b)| PolyVertex::new(Vec2::new(a + x, *b))).collect(),
+        outer: true,
+        sources: Vec::new(),
+    };
+    let h = d
+        .add(
+            &Space::Model,
+            Common::default(),
+            EntityKind::Hatch(Hatch {
+                pattern: "SOLID".into(),
+                solid: true,
+                loops: vec![sq(10.0, 4), sq(20.0, 8)],
+                scale: 1.0,
+                angle: 0.0,
+                associative: false,
+                style: 1,
+                elevation: 0.0,
+                gradient: None,
+                origin: Vec2::ZERO,
+                background: None,
+                pattern_lines: Vec::new(),
+            }),
+        )
+        .unwrap();
+    let got = |d: &Drawing| match d.entity(h).map(|e| &e.kind) {
+        Some(EntityKind::Hatch(x)) => x.loops.iter().map(|l| l.flags).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let dxf = crate::read_dxf(crate::write_dxf(&d).as_bytes()).unwrap();
+    assert_eq!(got(&dxf), flags, "DXF");
+    let dwg = crate::write(&d, "a.dwg").unwrap();
+    assert_eq!(got(&crate::read(&dwg, "a.dwg").unwrap()), flags, "DWG");
 }

@@ -94,7 +94,7 @@ fn areas(h: &Hatch) -> Vec<Vec<HatchLoop>> {
         if ps.len() % 2 == 0
             && let Some(l) = h.loops.get(i)
         {
-            groups.push((i, vec![HatchLoop { outer: true, ..l.clone() }]));
+            groups.push((i, vec![HatchLoop { flags: 0, outer: true, ..l.clone() }]));
         }
     }
     for (i, ps) in parents.iter().enumerate() {
@@ -102,7 +102,7 @@ fn areas(h: &Hatch) -> Vec<Vec<HatchLoop>> {
             && let (Some(l), Some(top)) = (h.loops.get(i), ps.first())
             && let Some(g) = groups.iter_mut().find(|g| g.0 == *top)
         {
-            g.1.push(HatchLoop { outer: false, ..l.clone() });
+            g.1.push(HatchLoop { flags: 0, outer: false, ..l.clone() });
         }
     }
     groups.into_iter().map(|g| g.1).collect()
