@@ -910,6 +910,9 @@ pub(super) fn tags_for(d: &Drawing, version: Version, target: Version, frozen_34
     // An in-place block edit in progress is not written: the drawing as before it.
     let committed = d.committed();
     let d: &Drawing = &committed;
+    // Other programs' regions whose body is still their geometry go out as the REGIONs they were.
+    let acis = crate::dxf_region::acis_as_read(d, target >= Version::R2013);
+    let d: &Drawing = &acis;
     // XCLIP boundaries go into the foreign data the raw writer places on the references.
     let clipped = crate::dxf_clip::prepare(d);
     let d: &Drawing = clipped.as_ref().unwrap_or(d);

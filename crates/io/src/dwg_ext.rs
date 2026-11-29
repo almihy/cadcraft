@@ -276,8 +276,9 @@ fn prepare(d: &Drawing, legacy: bool) -> Cow<'_, Drawing> {
                 attrib_starts.push((e.handle, moved));
             }
         }
-        if matches!(e.kind, EntityKind::Region(_)) {
-            regions = true;
+        if let EntityKind::Region(r) = &e.kind {
+            // One whose body is still its geometry the DWG writer writes as the REGION it was.
+            regions |= r.acis_now().is_none();
             continue;
         }
         if !has_payload(&e.kind) {
@@ -525,8 +526,18 @@ fn regions_as_polylines(d: &mut Drawing) {
 }
 
 fn region_store(store: &mut cadcraft_doc::EntityStore, alloc: &mut dyn FnMut() -> cadcraft_doc::Handle) {
-    let regions: Vec<(cadcraft_doc::Handle, cadcraft_doc::Common, cadcraft_doc::Region)> =
-        store.iter().filter_map(|e| if let EntityKind::Region(r) = &e.kind { Some((e.handle, e.common.clone(), r.clone())) } else { None }).collect();
+    let regions: Vec<(cadcraft_doc::Handle, cadcraft_doc::Common, cadcraft_doc::Region)> = store
+        .iter()
+        .filter_map(|e| {
+            if let EntityKind::Region(r) = &e.kind
+                && r.acis_now().is_none()
+            {
+                Some((e.handle, e.common.clone(), r.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
     for (h, common, r) in regions {
         let parts = crate::dxf_region::polylines(&r);
         for (i, (l, tags)) in r.loops.iter().zip(parts).enumerate() {
@@ -894,13 +905,42 @@ pub(crate) fn for_dxf(d: &Drawing) -> Result<Option<Drawing>> {
     out.foreign = Arc::new(foreign);
     // The unmodelled entities' groups, as the DXF reader keeps them.
     let take = |store: &mut cadcraft_doc::EntityStore, from: &cadcraft_doc::EntityStore| {
-        let hs: Vec<cadcraft_doc::Handle> =
-            store.iter().filter(|e| matches!(&e.kind, EntityKind::Unknown(u) if u.tags.is_empty() || MODELER.iter().any(|t| u.dxf_type.eq_ignore_ascii_case(t)))).map(|e| e.handle).collect();
+        let hs: Vec<cadcraft_doc::Handle> = store
+            .iter()
+            .filter(|e| match &e.kind {
+                EntityKind::Unknown(u) => u.tags.is_empty() || MODELER.iter().any(|t| u.dxf_type.eq_ignore_ascii_case(t)),
+                EntityKind::Region(r) => r.acis.is_some(),
+                _ => false,
+            })
+            .map(|e| e.handle)
+            .collect();
         for h in hs {
             let Some(src) = from.get(h) else { continue };
-            if let EntityKind::Unknown(u) = &src.kind {
-                let u = u.clone();
-                store.modify(h, |e| e.kind = EntityKind::Unknown(u));
+            match &src.kind {
+                EntityKind::Unknown(u) => {
+                    let u = u.clone();
+                    store.modify(h, |e| match &mut e.kind {
+                        // A region keeps its loops, and writes the file's own groups while its body is its geometry.
+                        EntityKind::Region(r) => {
+                            if let Some(a) = r.acis.as_mut() {
+                                Arc::make_mut(a).groups = u;
+                            }
+                        }
+                        k => *k = EntityKind::Unknown(u),
+                    });
+                }
+                EntityKind::Region(s) => {
+                    let Some(groups) = s.acis.as_ref().map(|a| a.groups.clone()) else { continue };
+                    store.modify(h, |e| match &mut e.kind {
+                        EntityKind::Region(r) => {
+                            if let Some(a) = r.acis.as_mut() {
+                                Arc::make_mut(a).groups = groups;
+                            }
+                        }
+                        k => *k = EntityKind::Unknown(groups),
+                    });
+                }
+                _ => {}
             }
         }
     };

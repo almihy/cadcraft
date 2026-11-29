@@ -436,8 +436,20 @@ pub fn build(e: &Entity, prev: Option<&EntityType>, cx: &mut Cx) -> Option<Entit
             };
             EntityType::Helix(x)
         }
-        // CADCraft's own kind, written by its file layer as polylines (see `Extension::prepare`).
-        EntityKind::Region(_) => return None,
+        // A region read from a file whose body is still its geometry (moved, perhaps): the REGION
+        // it was. CADCraft's own, written by its file layer as polylines (see `Extension::prepare`).
+        EntityKind::Region(r) => {
+            let (a, delta) = r.acis_now()?;
+            let mut x = match same(|p| matches!(p, EntityType::Region(_))) {
+                Some(EntityType::Region(x)) => x,
+                _ => ae::Region::new(),
+            };
+            x.acis_data = crate::acis::acis_data(&a.body, delta)?;
+            // The file's wires and silhouettes were drawn of the body where it was.
+            x.wires.clear();
+            x.silhouettes.clear();
+            EntityType::Region(x)
+        }
     };
     let dimension = matches!(out, EntityType::Dimension(_));
     let common = out.common_mut();

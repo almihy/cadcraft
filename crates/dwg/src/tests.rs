@@ -435,3 +435,42 @@ fn tables_and_multilines_are_edited_in_the_file_they_came_from() {
     let problems = same_entities(&d, &back);
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+/// A region of another program's (an ACIS body) written into a new DWG is the REGION it was, its
+/// body unchanged, read back as its loops; moved, its body is moved by its transform.
+#[test]
+fn acis_region_is_written_as_its_body() {
+    let sat = include_str!("../tests/region.sat");
+    let doc = acadrust::entities::acis::SatDocument::parse(sat).unwrap();
+    let sab = acadrust::entities::acis::SabWriter::write(&doc);
+    let r = crate::acis_region::region_from_sab(&sab).unwrap();
+    let groups = Unknown { dxf_type: "REGION".into(), tags: Vec::new() };
+    let acis = RegionAcis { body: AcisBody::Sab(sab.as_slice().into()), loops: r.loops.clone(), groups };
+    let region = Region { loops: r.loops.clone(), acis: Some(std::sync::Arc::new(acis)) };
+    let mut d = Drawing::new_metric();
+    d.handseed = 0x1000;
+    d.model.push(Entity::new(Handle(0x400), EntityKind::Region(region.clone())));
+    let mut moved = region.clone();
+    for v in moved.loops.iter_mut().flat_map(|l| l.vertices.iter_mut()) {
+        v.p = v.p + Vec2::new(50.0, 0.0);
+    }
+    d.model.push(Entity::new(Handle(0x401), EntityKind::Region(moved)));
+    let (bytes, unwritten) = crate::write(&d, "AC1032").unwrap();
+    assert!(unwritten.is_empty(), "{unwritten:?}");
+    let back = crate::read_here(&bytes, crate::Limits::DEFAULT).unwrap().0;
+    let regions: Vec<&Region> = back.model.iter().filter_map(|e| if let EntityKind::Region(r) = &e.kind { Some(r) } else { None }).collect();
+    assert_eq!(regions.len(), 2);
+    let a = regions.iter().find(|r| r.bounds().min.x < 1.0).unwrap();
+    assert!(matches!(&a.acis.as_ref().unwrap().body, AcisBody::Sab(b) if b.as_ref() == sab.as_slice()), "the body as it was");
+    assert!((a.area() - r.area()).abs() < 1e-9);
+    let b = regions.iter().find(|r| r.bounds().min.x > 1.0).unwrap();
+    assert!((b.bounds().min.x - 50.0).abs() < 1e-9 && (b.area() - r.area()).abs() < 1e-9);
+    // Read again and written again unchanged: the file's object goes back as it was.
+    let (again, _) = crate::write(&back, "AC1032").unwrap();
+    let twice = crate::read_here(&again, crate::Limits::DEFAULT).unwrap().0;
+    let same: Vec<&Entity> = twice.model.iter().map(|e| e.as_ref()).collect();
+    assert_eq!(same.len(), 2);
+    for e in back.model.iter() {
+        assert_eq!(twice.entity(e.handle).map(|x| &x.kind), Some(&e.kind));
+    }
+}

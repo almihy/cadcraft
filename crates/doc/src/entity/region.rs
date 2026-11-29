@@ -1,10 +1,15 @@
 //! Regions (REGION): a closed planar area bounded by loops of lines and arcs. Outer loops add
 //! area, island loops (holes) take it away; loops don't cross.
+//!
+//! A region another program made holds its geometry as an ACIS body (SAT text, or SAB bytes from
+//! AutoCAD 2013 on). Read, it is a region of the loops its faces are bounded by, and keeps the body
+//! ([`RegionAcis`]): while its loops are those it was read with (moved, perhaps), saving writes the
+//! body back as the REGION it was; once they are edited otherwise, it is CADCraft's own region.
 
 use cadcraft_geom::{Bounds2, PolyVertex, Polyline, Segment, Vec2, point_in_polygon};
 use serde::{Deserialize, Serialize};
 
-use super::HatchLoop;
+use super::{HatchLoop, Unknown};
 
 /// Most loops one region has (hostile files and edits).
 pub const MAX_REGION_LOOPS: usize = 10_000;
@@ -16,7 +21,34 @@ pub const MAX_RENEST_EDGE_VISITS: usize = 50_000_000;
 pub struct Region {
     /// Closed loops with bulges; `outer` false for islands.
     pub loops: Vec<HatchLoop>,
+    /// The ACIS body a region read from a file was made of (see [`Region::acis_now`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acis: Option<std::sync::Arc<RegionAcis>>,
 }
+
+/// An ACIS body's data as a file holds it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum AcisBody {
+    /// SAB: binary, in the data store of a file of AutoCAD 2013 and later.
+    Sab(std::sync::Arc<[u8]>),
+    /// SAT text (decoded: not the DXF cipher).
+    Sat(std::sync::Arc<str>),
+}
+
+/// The ACIS body of a region read from a file, with what it was read as.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionAcis {
+    pub body: AcisBody,
+    /// The loops read from the body: while the region's are these, or these moved, the body is
+    /// its geometry.
+    pub loops: Vec<HatchLoop>,
+    /// The entity's groups as a DXF reader keeps a solid modeler entity (type REGION; SAT text,
+    /// or the marker of geometry in the data store): what a DXF save writes it as.
+    pub groups: Unknown,
+}
+
+/// How far a moved region's points may be from its read loops moved, relative to their size.
+const MOVED_TOL: f64 = 1e-9;
 
 /// Area properties of a region (MASSPROP), in drawing units.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,7 +69,37 @@ pub struct RegionProps {
 impl Region {
     /// A region bounded by one closed loop.
     pub fn from_loop(vertices: Vec<PolyVertex>) -> Region {
-        Region { loops: vec![HatchLoop { vertices, outer: true, sources: Vec::new() }] }
+        Region { loops: vec![HatchLoop { vertices, outer: true, sources: Vec::new() }], acis: None }
+    }
+
+    /// The ACIS body that is still this region's geometry, and how far the region was moved since
+    /// it was read: `None` for CADCraft's own region, or one edited otherwise than moved (turned,
+    /// scaled, reshaped), whose body says no more what it is.
+    pub fn acis_now(&self) -> Option<(&RegionAcis, Vec2)> {
+        let a = self.acis.as_deref()?;
+        if a.loops.len() != self.loops.len() {
+            return None;
+        }
+        let first = |ls: &[HatchLoop]| ls.first().and_then(|l| l.vertices.first()).map(|v| v.p);
+        let delta = match (first(&self.loops), first(&a.loops)) {
+            (Some(now), Some(was)) => now - was,
+            _ => Vec2::ZERO,
+        };
+        if !delta.is_finite() {
+            return None;
+        }
+        for (l, r) in self.loops.iter().zip(&a.loops) {
+            if l.outer != r.outer || l.vertices.len() != r.vertices.len() {
+                return None;
+            }
+            for (v, w) in l.vertices.iter().zip(&r.vertices) {
+                let tol = MOVED_TOL * (1.0 + w.p.x.abs().max(w.p.y.abs()) + delta.x.abs().max(delta.y.abs()));
+                if v.p.dist(w.p + delta) > tol || (v.bulge - w.bulge).abs() > 1e-12 {
+                    return None;
+                }
+            }
+        }
+        Some((a, delta))
     }
 
     pub fn polylines(&self) -> Vec<Polyline> {
@@ -174,10 +236,30 @@ mod tests {
     }
 
     #[test]
+    fn acis_is_the_geometry_while_moved_only() {
+        let loops = vec![square(0.0, 1.0, 1, true)];
+        let acis =
+            RegionAcis { body: AcisBody::Sat("".into()), loops: loops.clone(), groups: Unknown { dxf_type: "REGION".into(), tags: Vec::new() } };
+        let mut r = Region { loops, acis: Some(std::sync::Arc::new(acis)) };
+        assert_eq!(r.acis_now().map(|(_, d)| d), Some(Vec2::ZERO));
+        for v in r.loops.iter_mut().flat_map(|l| l.vertices.iter_mut()) {
+            v.p = v.p + Vec2::new(100.0, -5.0);
+        }
+        assert_eq!(r.acis_now().map(|(_, d)| d), Some(Vec2::new(100.0, -5.0)));
+        // Turned: no longer the body.
+        for v in r.loops.iter_mut().flat_map(|l| l.vertices.iter_mut()) {
+            v.p = v.p.rotate(0.1);
+        }
+        assert!(r.acis_now().is_none());
+    }
+
+    #[test]
     fn renest_sets_depth_parity_and_skips_loops_far_away() {
         // Three nested squares, and one beside them.
-        let mut r =
-            Region { loops: vec![square(0.0, 3.0, 1, false), square(0.0, 2.0, 1, false), square(0.0, 1.0, 1, false), square(10.0, 1.0, 1, false)] };
+        let mut r = Region {
+            loops: vec![square(0.0, 3.0, 1, false), square(0.0, 2.0, 1, false), square(0.0, 1.0, 1, false), square(10.0, 1.0, 1, false)],
+            acis: None,
+        };
         assert!(r.renest());
         assert_eq!(r.loops.iter().map(|l| l.outer).collect::<Vec<_>>(), [true, false, true, true]);
     }
@@ -188,7 +270,7 @@ mod tests {
         // loop (about loops² / 2 pairs), so each of those tests is a full polygon scan.
         let loops = 300;
         let n = 3 * MAX_RENEST_EDGE_VISITS / (loops * loops);
-        let mut r = Region { loops: (0..loops).map(|i| square(0.0, 1.0 + i as f64, n, false)).collect() };
+        let mut r = Region { loops: (0..loops).map(|i| square(0.0, 1.0 + i as f64, n, false)).collect(), acis: None };
         let before = r.clone();
         assert!(!r.renest());
         assert_eq!(r, before, "flags left as they were");

@@ -127,7 +127,7 @@ fn combine(a: &Region, b: &Region, op: Op) -> Result<Option<Region>> {
         return Err(other("Too many loops."));
     }
     loops.retain(|l| l.vertices.len() >= 2);
-    let mut r = Region { loops };
+    let mut r = Region { loops, acis: None };
     if !r.renest() {
         return Err(other("These regions are too complex to combine."));
     }

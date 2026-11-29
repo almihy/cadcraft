@@ -361,3 +361,55 @@ fn de_boor(degree: usize, knots: &[f64], ctrl: &[[f64; 4]], t: f64) -> Option<P3
     let out = [p[0] / w, p[1] / w, p[2] / w];
     out.iter().all(|x| x.is_finite()).then_some(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 10 × 10 square under a half circle of radius 5 (its arc on a reversed edge and coedge, its
+    /// bottom on a reversed coedge), with a round hole of radius 2: the test file's own.
+    pub(crate) const SAT: &str = include_str!("../tests/region.sat");
+
+    fn expected_area() -> f64 {
+        100.0 + std::f64::consts::PI * 25.0 / 2.0 - std::f64::consts::PI * 4.0
+    }
+
+    fn check(r: &Region) {
+        assert_eq!(r.loops.len(), 2);
+        assert_eq!(r.loops.iter().filter(|l| l.outer).count(), 1, "one outer loop, one hole");
+        let p = r.props();
+        assert!((p.area - expected_area()).abs() < 1e-6, "area {}", p.area);
+        assert!(p.bounds.min.dist(Vec2::new(0.0, 0.0)) < 1e-9 && p.bounds.max.dist(Vec2::new(10.0, 15.0)) < 1e-9, "{:?}", p.bounds);
+        // The arc and the circle are arcs (bulges), not chords.
+        assert!(r.loops.iter().flat_map(|l| &l.vertices).filter(|v| v.bulge != 0.0).count() >= 6);
+    }
+
+    #[test]
+    fn sat_region_is_its_loops_hole_and_arcs() {
+        check(&region_from_sat(SAT).expect("decoded"));
+    }
+
+    #[test]
+    fn sab_region_is_its_loops_too() {
+        let doc = SatDocument::parse(SAT).expect("parsed");
+        let sab = acadrust::entities::acis::SabWriter::write(&doc);
+        check(&region_from_sab(&sab).expect("decoded"));
+    }
+
+    #[test]
+    fn a_placed_body_is_where_its_transform_puts_it() {
+        let mut doc = SatDocument::parse(SAT).expect("parsed");
+        doc.set_placement([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [100.0, 200.0, 0.0], 1.0);
+        let r = region_from_doc(&doc).expect("decoded");
+        let b = r.bounds();
+        assert!(b.min.dist(Vec2::new(100.0, 200.0)) < 1e-9 && b.max.dist(Vec2::new(110.0, 215.0)) < 1e-9, "{b:?}");
+    }
+
+    #[test]
+    fn a_face_off_the_plane_is_not_read() {
+        let tilted = SAT.replace("0 0 0 0 0 1 1 0 0 forward_v", "0 0 0 0 1 0 1 0 0 forward_v");
+        assert!(region_from_sat(&tilted).is_none());
+        assert!(region_from_sat("not acis").is_none());
+        assert!(region_from_sab(&[0, 1, 2, 3]).is_none());
+    }
+}

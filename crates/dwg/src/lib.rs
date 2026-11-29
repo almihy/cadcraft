@@ -48,6 +48,7 @@ use cadcraft_doc::Drawing;
 
 mod acis;
 pub mod acis_region;
+pub use acis::{acis_data, data_store_head, data_store_record};
 mod conv;
 mod entity_read;
 mod entity_write;
@@ -267,6 +268,8 @@ fn kept_of(mut doc: acadrust::CadDocument) -> Result<Vec<u8>, String> {
         use acadrust::EntityType as T;
         matches!(e, T::Insert(_) | T::Viewport(_) | T::RasterImage(_) | T::Block(_) | T::BlockEnd(_) | T::MultiLeader(_) | T::Helix(_))
             || entity_read::entity(e, &names).is_some_and(|x| matches!(x.kind, cadcraft_doc::EntityKind::Unknown(_)))
+            // A region read as its loops keeps its body, which the DXF writes as the file's REGION.
+            || matches!(e, T::Region(_))
             // An entity's extension dictionary and reactors are kept as the DXF reader keeps them.
             || e.common().xdictionary_handle.is_some_and(|x| !x.is_null())
             || !e.common().reactors.is_empty()
