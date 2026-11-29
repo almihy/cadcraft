@@ -405,6 +405,36 @@ mod tests {
         assert!(b.min.dist(Vec2::new(100.0, 200.0)) < 1e-9 && b.max.dist(Vec2::new(110.0, 215.0)) < 1e-9, "{b:?}");
     }
 
+    /// A damaged body (cut short anywhere, or a byte changed) is no region, and never a crash: on WebAssembly a panic
+    /// would end the whole read of the drawing.
+    #[test]
+    fn a_damaged_body_does_not_panic() {
+        let doc = SatDocument::parse(SAT).expect("parsed");
+        let sab = acadrust::entities::acis::SabWriter::write(&doc);
+        let mut panicked = Vec::new();
+        let mut try_one = |what: String, bytes: Vec<u8>| {
+            if std::panic::catch_unwind(|| region_from_sab(&bytes)).is_err() {
+                panicked.push(what);
+            }
+        };
+        for n in 0..sab.len() {
+            try_one(format!("cut at {n}"), sab[..n].to_vec());
+        }
+        for i in (0..sab.len()).step_by(3) {
+            for x in [0x00, 0xFF, 0x7F, 0x13] {
+                let mut b = sab.clone();
+                b[i] = x;
+                try_one(format!("byte {i} = {x:#x}"), b);
+            }
+        }
+        for n in (0..SAT.len()).step_by(7) {
+            if SAT.is_char_boundary(n) && std::panic::catch_unwind(|| region_from_sat(&SAT[..n])).is_err() {
+                panicked.push(format!("SAT cut at {n}"));
+            }
+        }
+        assert!(panicked.is_empty(), "{} panics, first {:?}", panicked.len(), panicked.first());
+    }
+
     #[test]
     fn a_face_off_the_plane_is_not_read() {
         let tilted = SAT.replace("0 0 0 0 0 1 1 0 0 forward_v", "0 0 0 0 1 0 1 0 0 forward_v");
