@@ -47,6 +47,7 @@ use std::panic::AssertUnwindSafe;
 use cadcraft_doc::Drawing;
 
 mod acis;
+pub mod acis_region;
 mod conv;
 mod entity_read;
 mod entity_write;
