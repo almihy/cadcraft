@@ -40,6 +40,12 @@ pub use pack::{FORMAT, pack, unpack};
 pub use picture::Picture;
 pub use query::Query;
 
+/// What this reader reads of a file, by number: raised whenever it reads more or otherwise (a pack
+/// and summary made by an older one are made again from the file). Each summary says it
+/// (`reader`). 2: other programs' regions read as their loops (format 2 packs), the line export's
+/// fills and linetypes.
+pub const READER: u32 = 2;
+
 /// Past this many millimetres from the origin (20 km) a drawing lies in a real grid, and is given
 /// out less an offset (as Arqiflow's engine frame does: `engine/frame.py`, `FAR`).
 pub const FAR_MM: f64 = 20_000_000.0;

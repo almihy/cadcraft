@@ -7,7 +7,9 @@
 //! mirrored or turned block, and an ellipse that is a circle all come as arcs with their centre,
 //! radius and angles; only what is no circle (an ellipse, a spline, an arc in a block scaled
 //! unevenly) comes as chords. Coordinates are not rounded. Fills (hatches, solids, wipeouts), texts and
-//! points are left out and counted; a placement's clip (XCLIP) is not applied.
+//! points are left out and counted, unless `fills` asks for the outlines of hatches and solids, which
+//! then come apart from the lines; `linetypes` says which lines are drawn broken (dashed, hidden,
+//! centre). A placement's clip (XCLIP) is not applied.
 //!
 //! The drawing's unit is a parameter: a file's header often names another unit than the one the
 //! drawing was made in (`$INSUNITS` inches on a plan drawn in metres), and only its reader knows.
@@ -15,7 +17,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadcraft_doc::{Drawing, Entity, EntityKind, Prim};
-use cadcraft_geom::{Arc, Ellipse, Mat3, Segment, TAU, Vec2, ccw_sweep};
+use cadcraft_geom::{Arc, Ellipse, Mat3, PI, Polyline, Segment, TAU, Vec2, ccw_sweep};
 use serde_json::{Value, json};
 
 use crate::{Opened, kind_of, units};
@@ -44,6 +46,13 @@ pub struct LinesParams {
     /// given as the edges of the triangles it is filled by, as a program that draws fills as
     /// meshes shows it; without it a solid, like every fill, is left out.
     pub solids: bool,
+    /// Whether the outlines of fills (a hatch's boundary loops, a solid's edges) are given, apart
+    /// from the lines (`fill_segs`, `fill_arcs`); without it they are left out and counted.
+    pub fills: bool,
+    /// Whether each line says if it is drawn in a broken linetype (one whose pattern has gaps:
+    /// dashed, hidden, centre, dotted), its own or its layer's or block's as drawn (`seg_dash`,
+    /// `arc_dash`, `circle_dash`).
+    pub linetypes: bool,
     /// Past this many pieces an error says so instead; none: [`MOST_PIECES`].
     pub most: Option<usize>,
 }
@@ -76,6 +85,10 @@ pub struct LineItem {
     pub zero_in_block: bool,
     /// Whether it is a line a dimension draws.
     pub dimension: bool,
+    /// Whether it is the outline of a fill (a hatch's boundary, a solid's edge), not a line.
+    pub fill: bool,
+    /// Whether it is drawn in a broken linetype (its pattern has gaps), as resolved where it is drawn.
+    pub dash: bool,
     pub piece: Piece,
 }
 
@@ -92,6 +105,9 @@ pub struct Lines {
     pub offset: [f64; 2],
     /// What draws no line and was left out, counted by kind (fills, texts, points, images, ...).
     pub left_out: BTreeMap<&'static str, usize>,
+    /// Whether fills' outlines and lines' linetypes were asked for (they are then given).
+    pub fills: bool,
+    pub linetypes: bool,
 }
 
 impl Opened {
@@ -124,6 +140,8 @@ impl Opened {
             wanted,
             shown: HashMap::new(),
             solids: p.solids,
+            fills: p.fills,
+            dashed: HashMap::new(),
             off,
             metres,
             tol: chord / metres,
@@ -134,19 +152,35 @@ impl Opened {
         };
         for e in self.drawing.model.iter() {
             let handle = format!("{:X}", e.handle.0);
-            walk.entity(e, &handle, &At { layer: &e.common.layer, block: None, zero: false, dimension: false }, Mat3::IDENTITY, 0);
+            let at = At { layer: &e.common.layer, block: None, zero: false, dimension: false, fill: false, dash: false, by_block: "Continuous" };
+            walk.entity(e, &handle, &at, Mat3::IDENTITY, 0);
             if walk.over {
                 return Err(format!("the drawing draws more than {most} pieces; take fewer with `layers`, or allow more with `most`"));
             }
         }
-        Ok(Lines { items: walk.items, unit, header_unit: self.unit, metres, offset: [off.x * metres, off.y * metres], left_out: walk.left_out })
+        Ok(Lines {
+            items: walk.items,
+            unit,
+            header_unit: self.unit,
+            metres,
+            offset: [off.x * metres, off.y * metres],
+            left_out: walk.left_out,
+            fills: p.fills,
+            linetypes: p.linetypes,
+        })
     }
 
-    /// Model space's lines by layer (JSON params: `layers`?, `unit`?, `chord`?, `solids`?, `most`?), as
-    /// JSON:
+    /// Model space's lines by layer (JSON params: `layers`?, `unit`?, `chord`?, `solids`?, `fills`?,
+    /// `linetypes`?, `most`?), as JSON:
     ///
     /// - `segs`, `arcs`, `circles`: by layer name, lists of `[x0, y0, x1, y1]`,
     ///   `[cx, cy, r, a0, a1, mx, my]` and `[cx, cy, r]` (see [`Piece`]), metres less `offset`;
+    /// - with `fills`: `fill_segs`, `fill_arcs`, the outlines of hatches and solids by layer, in the
+    ///   same shapes (a whole circle as an arc of a full turn), never among `segs`;
+    /// - with `linetypes`: `seg_dash`, `arc_dash`, `circle_dash`, by layer, a list of booleans beside
+    ///   each list of `segs`, `arcs` and `circles`, in its order: whether that piece is drawn in a
+    ///   broken linetype (its pattern has gaps: dashed, hidden, centre, dotted), resolved as drawn
+    ///   (by layer, by block, inside blocks);
     /// - `order`: the layers of each in the order the drawing first draws on them (a JSON object
     ///   keeps none);
     /// - `bbox`: `[x0, y0, x1, y1]` round all of them (null when there is nothing);
@@ -160,7 +194,7 @@ impl Opened {
 impl LinesParams {
     /// The parameters a JSON object names (null or an empty one: none).
     pub fn from_json(v: &Value) -> Result<LinesParams, String> {
-        const KEYS: [&str; 5] = ["layers", "unit", "chord", "solids", "most"];
+        const KEYS: [&str; 7] = ["layers", "unit", "chord", "solids", "fills", "linetypes", "most"];
         let empty = serde_json::Map::new();
         let m = match v {
             Value::Null => &empty,
@@ -188,6 +222,14 @@ impl LinesParams {
                 None => false,
                 Some(v) => v.as_bool().ok_or_else(|| format!("`solids` is true or false, not {v}"))?,
             },
+            fills: match given("fills") {
+                None => false,
+                Some(v) => v.as_bool().ok_or_else(|| format!("`fills` is true or false, not {v}"))?,
+            },
+            linetypes: match given("linetypes") {
+                None => false,
+                Some(v) => v.as_bool().ok_or_else(|| format!("`linetypes` is true or false, not {v}"))?,
+            },
             most: match given("most") {
                 None => None,
                 Some(v) => Some(v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| format!("`most` is a count of pieces, not {v}"))?),
@@ -199,45 +241,74 @@ impl LinesParams {
 impl Lines {
     /// The lines by layer, as [`Opened::lines`] gives them.
     pub fn to_json(&self) -> Value {
-        let mut by: [By; 3] = Default::default();
+        // segs, arcs, circles, fill_segs, fill_arcs; and the dashes beside the first three.
+        let mut by: [By; 5] = Default::default();
+        let mut dash: [By; 3] = Default::default();
         let mut bbox: Option<[f64; 4]> = None;
         let mut grow = |x: f64, y: f64| {
             let b = bbox.get_or_insert([x, y, x, y]);
             *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
         };
         for it in &self.items {
-            match it.piece {
+            let (k, v) = match it.piece {
                 Piece::Seg(s) => {
                     grow(s[0], s[1]);
                     grow(s[2], s[3]);
-                    by[0].push(&it.layer, json!(s));
+                    (0, json!(s))
                 }
                 Piece::Arc(a) => {
                     for (x, y) in arc_reach(&a) {
                         grow(x, y);
                     }
-                    by[1].push(&it.layer, json!(a));
+                    (1, json!(a))
                 }
                 Piece::Circle(c) => {
                     grow(c[0] - c[2], c[1] - c[2]);
                     grow(c[0] + c[2], c[1] + c[2]);
-                    by[2].push(&it.layer, json!(c));
+                    // A fill's whole circle is an arc of a full turn: fills have no circles of their own.
+                    if it.fill { (1, json!([c[0], c[1], c[2], -PI, PI, c[0] - c[2], c[1]])) } else { (2, json!(c)) }
+                }
+            };
+            if it.fill {
+                if let Some(b) = by.get_mut(k + 3) {
+                    b.push(&it.layer, v);
+                }
+            } else {
+                if let Some(b) = by.get_mut(k) {
+                    b.push(&it.layer, v);
+                }
+                if let Some(d) = dash.get_mut(k) {
+                    d.push(&it.layer, json!(it.dash));
                 }
             }
         }
-        let [segs, arcs, circles] = by;
-        json!({
+        let [segs, arcs, circles, fill_segs, fill_arcs] = by;
+        let mut order = json!({"segs": segs.order, "arcs": arcs.order, "circles": circles.order});
+        let mut out = json!({
             "unit": self.unit,
             "header_unit": self.header_unit,
             "metres": self.metres,
             "offset": self.offset,
             "bbox": bbox,
-            "order": {"segs": segs.order, "arcs": arcs.order, "circles": circles.order},
             "segs": segs.object(),
             "arcs": arcs.object(),
             "circles": circles.object(),
             "left_out": self.left_out,
-        })
+        });
+        if self.fills {
+            order["fill_segs"] = json!(fill_segs.order);
+            order["fill_arcs"] = json!(fill_arcs.order);
+            out["fill_segs"] = fill_segs.object();
+            out["fill_arcs"] = fill_arcs.object();
+        }
+        if self.linetypes {
+            let [s, a, c] = dash;
+            out["seg_dash"] = s.object();
+            out["arc_dash"] = a.object();
+            out["circle_dash"] = c.object();
+        }
+        out["order"] = order;
+        out
     }
 }
 
@@ -290,6 +361,12 @@ struct At<'a> {
     block: Option<&'a str>,
     zero: bool,
     dimension: bool,
+    /// Whether what is drawn is a fill's outline.
+    fill: bool,
+    /// Whether the entity drawn is drawn broken (its linetype as resolved).
+    dash: bool,
+    /// The linetype a ByBlock entity here is drawn in: its placement's, as resolved.
+    by_block: &'a str,
 }
 
 struct Walk<'a> {
@@ -298,6 +375,9 @@ struct Walk<'a> {
     /// Whether each layer met is taken (by name as spelt).
     shown: HashMap<String, bool>,
     solids: bool,
+    fills: bool,
+    /// Whether each linetype met (by name, lower case) is broken.
+    dashed: HashMap<String, bool>,
     /// Taken off every point, drawing units.
     off: Vec2,
     metres: f64,
@@ -330,10 +410,38 @@ impl Walk<'_> {
         self.wanted.is_some() || self.d.layer(layer).is_none_or(|l| !l.frozen)
     }
 
+    /// The linetype an entity is drawn in where it is: its own, its layer's (ByLayer) or its
+    /// placement's (ByBlock).
+    fn linetype_of(&self, e: &Entity, at: &At) -> String {
+        let own = e.common.linetype.trim();
+        if own.is_empty() || own.eq_ignore_ascii_case("ByLayer") {
+            self.d.layer(at.layer).map_or("Continuous", |l| l.linetype.as_str()).to_string()
+        } else if own.eq_ignore_ascii_case("ByBlock") {
+            at.by_block.to_string()
+        } else {
+            own.to_string()
+        }
+    }
+
+    /// Whether a linetype is broken: its pattern has a gap.
+    fn broken(&mut self, name: &str) -> bool {
+        let key = name.trim().to_lowercase();
+        if let Some(b) = self.dashed.get(&key) {
+            return *b;
+        }
+        let b = self.d.linetype(name.trim()).is_some_and(|l| l.pattern.iter().any(|p| p.length < 0.0));
+        self.dashed.insert(key, b);
+        b
+    }
+
     fn entity(&mut self, e: &Entity, handle: &str, at: &At, m: Mat3, depth: usize) {
         if self.over || !e.common.visible {
             return;
         }
+        let lt = self.linetype_of(e, at);
+        let dash = self.broken(&lt);
+        // What a placement holds drawn ByBlock is drawn in the placement's linetype.
+        let at = &At { dash, by_block: &lt, ..*at };
         match &e.kind {
             EntityKind::Insert(ins) => {
                 if self.placed(at.layer) {
@@ -345,8 +453,28 @@ impl Walk<'_> {
                     self.dimension(dm, handle, at, m, depth);
                 }
             }
-            EntityKind::Solid(s) | EntityKind::Trace(s) if self.solids => {
+            EntityKind::Hatch(h) if self.fills => {
                 if self.takes(at.layer) {
+                    let fill = At { fill: true, ..*at };
+                    for l in &h.loops {
+                        for seg in (Polyline { vertices: l.vertices.clone(), closed: true }).segments() {
+                            self.prim(Prim::Seg(seg), handle, &fill, "hatch", &m);
+                        }
+                    }
+                }
+            }
+            EntityKind::Solid(s) | EntityKind::Trace(s) if self.solids || self.fills => {
+                if self.takes(at.layer) && self.fills {
+                    // Its outline: corners 0, 1, 3, 2 (a three-cornered one has 3 on 2).
+                    let fill = At { fill: true, ..*at };
+                    let c = s.corners.map(|p| m.apply(p.xy()));
+                    let ring: Vec<Vec2> = if c[3] == c[2] { vec![c[0], c[1], c[2]] } else { vec![c[0], c[1], c[3], c[2]] };
+                    for (i, a) in ring.iter().enumerate() {
+                        let b = ring.get((i + 1) % ring.len()).copied().unwrap_or(*a);
+                        self.seg(*a, b, handle, &fill, kind_of(&e.kind));
+                    }
+                }
+                if self.takes(at.layer) && self.solids {
                     // Its corners go round as 0, 1, 3, 2: two triangles on the diagonal from 1 to 2, wound one
                     // way, so the diagonal comes once each way; a three-cornered one (3 on 2) is one triangle.
                     let c = s.corners.map(|p| m.apply(p.xy()));
@@ -439,7 +567,7 @@ impl Walk<'_> {
             // What a block draws on layer 0 is on the placement's layer.
             let zero = child.common.layer == "0";
             let layer = if zero { at.layer } else { child.common.layer.as_str() };
-            let inside = At { layer, block: Some(blk.name.as_str()), zero, dimension: at.dimension };
+            let inside = At { layer, block: Some(blk.name.as_str()), zero, ..*at };
             self.entity(child, handle, &inside, m, depth + 1);
         }
     }
@@ -515,6 +643,8 @@ impl Walk<'_> {
             block: at.block.map(str::to_string),
             zero_in_block: at.zero,
             dimension: at.dimension,
+            fill: at.fill,
+            dash: at.dash,
             piece,
         });
     }

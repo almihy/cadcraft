@@ -412,3 +412,91 @@ fn a_placement_on_a_frozen_layer_draws_nothing() {
     // asked for by name, a layer comes whatever its state
     assert_eq!(Opened::new(d).lines(&json!({"layers": ["DESKS"]})).unwrap()["segs"]["DESKS"].as_array().unwrap().len(), 1);
 }
+
+/// A plan with a hatch (a square with a round hole), a dashed line (its own linetype), a line
+/// drawn ByLayer on a hidden layer, and a block of a ByBlock line placed in a dashed linetype.
+fn filled_and_dashed() -> Drawing {
+    let mut d = plan(0.0, 0.0);
+    d.linetypes.push(cadcraft_doc::Linetype::simple("DASHED", "__ __", &[0.5, -0.25]));
+    d.layers.push(cadcraft_doc::Layer { linetype: "DASHED".into(), ..cadcraft_doc::Layer::new("HIDDEN") });
+    let v = |x: f64, y: f64, b: f64| PolyVertex::with_bulge(Vec2::new(x, y), b);
+    let square = cadcraft_doc::HatchLoop { vertices: vec![v(20.0, 0.0, 0.0), v(24.0, 0.0, 0.0), v(24.0, 4.0, 0.0), v(20.0, 4.0, 0.0)], outer: true, sources: Vec::new() };
+    let hole = cadcraft_doc::HatchLoop { vertices: vec![v(21.0, 2.0, 1.0), v(23.0, 2.0, 1.0)], outer: false, sources: Vec::new() };
+    let hatch = cadcraft_doc::Hatch {
+        pattern: "SOLID".into(),
+        solid: true,
+        loops: vec![square, hole],
+        scale: 1.0,
+        angle: 0.0,
+        associative: false,
+        style: 0,
+        elevation: 0.0,
+        gradient: None,
+        origin: Vec2::ZERO,
+        background: None,
+        pattern_lines: Vec::new(),
+    };
+    d.add(&Space::Model, on("WALLS"), EntityKind::Hatch(hatch)).unwrap();
+    d.add(&Space::Model, Common { linetype: "DASHED".into(), ..on("STAIR") }, line((30.0, 0.0), (31.0, 0.0))).unwrap();
+    d.add(&Space::Model, on("STAIR"), line((30.0, 1.0), (31.0, 1.0))).unwrap();
+    d.add(&Space::Model, on("HIDDEN"), line((30.0, 2.0), (31.0, 2.0))).unwrap();
+    let mut b = Block::new("TREAD");
+    let h = d.new_handle();
+    b.entities.push(cadcraft_doc::Entity { handle: h, common: Common { linetype: "ByBlock".into(), ..on("0") }, kind: line((0.0, 0.0), (1.0, 0.0)) });
+    d.blocks.insert("TREAD".into(), Arc::new(b));
+    let ins = Insert { block: "TREAD".into(), insert: Vec3::new(30.0, 3.0, 0.0), ..Insert::default() };
+    d.add(&Space::Model, Common { linetype: "DASHED".into(), ..on("STAIR") }, EntityKind::Insert(ins)).unwrap();
+    d
+}
+
+#[test]
+fn fills_come_apart_and_only_when_asked() {
+    let o = Opened::new(filled_and_dashed());
+    let plain = o.lines(&json!({})).unwrap();
+    for k in ["fill_segs", "fill_arcs", "seg_dash", "arc_dash", "circle_dash"] {
+        assert!(plain.get(k).is_none(), "{k} only when asked");
+    }
+    assert!(plain["order"].get("fill_segs").is_none());
+    assert_eq!(plain["left_out"]["hatch"], 1);
+    assert_eq!(plain["segs"]["WALLS"].as_array().unwrap().len(), 5, "the hatch is not among the lines");
+    let l = o.lines(&json!({"fills": true})).unwrap();
+    assert_eq!(l["segs"], plain["segs"], "the lines are as without fills");
+    assert_eq!(l["fill_segs"]["WALLS"].as_array().unwrap().len(), 4, "the square's sides");
+    let arcs = l["fill_arcs"]["WALLS"].as_array().unwrap();
+    assert_eq!(arcs.len(), 2, "the round hole, as two half turns");
+    assert!(near(&serde_json::from_value::<Vec<f64>>(arcs[0].clone()).unwrap()[..3], &[22.0, 2.0, 1.0]));
+    assert_eq!(l["order"]["fill_segs"], json!(["WALLS"]));
+    assert!(l["left_out"].get("hatch").is_none(), "given, not left out");
+}
+
+#[test]
+fn linetypes_say_which_lines_are_broken() {
+    let o = Opened::new(filled_and_dashed());
+    let l = o.lines(&json!({"linetypes": true})).unwrap();
+    // Its own DASHED, then Continuous by layer, then the block's ByBlock line in its placement's DASHED.
+    assert_eq!(l["seg_dash"]["STAIR"], json!([true, false, true]));
+    assert_eq!(l["seg_dash"]["HIDDEN"], json!([true]), "its layer's linetype");
+    assert_eq!(l["seg_dash"]["WALLS"].as_array().unwrap().len(), l["segs"]["WALLS"].as_array().unwrap().len(), "beside each list");
+    assert!(l["seg_dash"]["WALLS"].as_array().unwrap().iter().all(|b| b == false));
+    assert_eq!(l["segs"], o.lines(&json!({})).unwrap()["segs"]);
+}
+
+#[test]
+fn a_region_is_its_loops_everywhere() {
+    let mut d = Drawing::new_metric();
+    d.header.set_i64("INSUNITS", 6);
+    let v = |x: f64, y: f64| PolyVertex::new(Vec2::new(x, y));
+    let outer = cadcraft_doc::HatchLoop { vertices: vec![v(0.0, 0.0), v(3.0, 0.0), v(3.0, 1.0), v(0.0, 1.0)], outer: true, sources: Vec::new() };
+    d.add(&Space::Model, on("WALLS"), EntityKind::Region(cadcraft_doc::Region { loops: vec![outer], acis: None })).unwrap();
+    let o = Opened::new(d);
+    assert_eq!(o.summary()["kinds"]["region"], 1);
+    assert_eq!(o.summary()["reader"], crate::READER);
+    let q = ask(&o, json!({"kinds": ["region"]}));
+    let item = &q["items"][0];
+    assert_eq!(item["kind"], "region");
+    assert_eq!(item["outer"], json!([true]));
+    assert_eq!(item["box"], json!([[0.0, 0.0], [3000.0, 1000.0]]));
+    let l = o.lines(&json!({})).unwrap();
+    assert_eq!(l["segs"]["WALLS"].as_array().unwrap().len(), 4);
+    assert!(l["left_out"].as_object().unwrap().is_empty());
+}

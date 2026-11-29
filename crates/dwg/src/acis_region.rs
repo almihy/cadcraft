@@ -291,7 +291,7 @@ fn flip(pts: Vec<(Vec2, f64)>) -> Vec<(Vec2, f64)> {
 fn bulge_of(s: Vec2, m: Vec2, e: Vec2) -> f64 {
     let c = e - s;
     let chord = c.len();
-    if !(chord > 0.0) {
+    if chord.is_nan() || chord <= 0.0 {
         return 0.0;
     }
     // The sagitta: how far the arc's middle is to the right of the chord (counter-clockwise arcs

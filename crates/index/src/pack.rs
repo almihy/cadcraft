@@ -13,8 +13,9 @@ use cadcraft_doc::{
 };
 use serde::{Deserialize, Serialize};
 
-/// The pack's format: a pack of another is read again from its file.
-pub const FORMAT: u32 = 1;
+/// The pack's format: a pack of another is read again from its file. 2: regions of other programs
+/// are read as their loops, keeping their ACIS bodies.
+pub const FORMAT: u32 = 2;
 /// What a pack starts with, before its format.
 const MAGIC: &[u8; 8] = b"CCDRAW\0\0";
 

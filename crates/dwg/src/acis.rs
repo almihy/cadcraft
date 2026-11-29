@@ -110,8 +110,6 @@ fn region(a: &AcisData, groups: Unknown) -> Option<EntityKind> {
 /// holding its `ASM_Data`. Empty when no body has any.
 pub fn data_store(doc: &acadrust::CadDocument) -> Vec<RawTag> {
     let mut out = Vec::new();
-    let mut put = |code: i32, value: String| out.push(RawTag { code, value });
-    let mut any = false;
     for e in doc.entities() {
         let Some((c, a, _, _)) = modeler(e) else { continue };
         if !in_store(a) || a.sab_data.len() > MAX_ACIS_BYTES {

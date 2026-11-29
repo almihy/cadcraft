@@ -16,6 +16,7 @@ pub const KINDS: &[&str] = &[
     "dimension",
     "leader",
     "hatch",
+    "region",
     "mline",
     "image",
     "table",
@@ -37,6 +38,7 @@ pub fn kind_of(k: &EntityKind) -> &'static str {
         EntityKind::Dimension(_) => "dimension",
         EntityKind::Leader(_) | EntityKind::MLeader(_) => "leader",
         EntityKind::Hatch(_) | EntityKind::Solid(_) | EntityKind::Trace(_) | EntityKind::Wipeout(_) => "hatch",
+        EntityKind::Region(_) => "region",
         EntityKind::MLine(_) => "mline",
         EntityKind::Image(_) => "image",
         EntityKind::Table(_) => "table",
@@ -45,7 +47,6 @@ pub fn kind_of(k: &EntityKind) -> &'static str {
         | EntityKind::XLine(_)
         | EntityKind::Face3d(_)
         | EntityKind::PolyfaceMesh(_)
-        | EntityKind::Region(_)
         | EntityKind::Viewport(_)
         | EntityKind::Tolerance(_)
         | EntityKind::Unknown(_) => "other",

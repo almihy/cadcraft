@@ -233,7 +233,8 @@ fn deg(radians: f64) -> f64 {
 /// counter-clockwise); ellipse {c, major, ratio, start?, end?}; spline {points, closed}; point {at};
 /// text {text, shows? (the Arabic a font drawing Arabic letters for Latin keys shows), at, height,
 /// angle}; block {name, at, angle, scale, box, attributes?, attributes_show?, array?};
-/// dimension {text, at}; leader {points, text?}; hatch {rings, solid, pattern}; mline {points}; image
+/// dimension {text, at}; leader {points, text?}; hatch {rings, solid, pattern}; region {rings, outer
+/// (each ring's: false for a hole), box}; mline {points}; image
 /// and table {box}; other {type, box}.
 fn item(o: &Opened, e: &Entity, b: &Bounds2, pt: &dyn Fn(Vec2) -> [f64; 2]) -> (Value, usize) {
     let k = kind_of(&e.kind);
@@ -371,6 +372,21 @@ fn item(o: &Opened, e: &Entity, b: &Bounds2, pt: &dyn Fn(Vec2) -> [f64; 2]) -> (
             if !h.solid {
                 set("pattern", json!(h.pattern));
             }
+        }
+        EntityKind::Region(r) => {
+            let rings: Vec<Vec<[f64; 2]>> = r
+                .loops
+                .iter()
+                .map(|l| {
+                    let mut ring = Polyline { vertices: l.vertices.clone(), closed: true }.tessellate(tol * 10.0);
+                    ring.truncate(CURVE_POINTS);
+                    ring.into_iter().map(pt).collect()
+                })
+                .collect();
+            n = rings.iter().map(Vec::len).sum::<usize>().max(1);
+            set("rings", json!(rings));
+            set("outer", json!(r.loops.iter().map(|l| l.outer).collect::<Vec<_>>()));
+            set("box", bx(b));
         }
         EntityKind::Solid(s) | EntityKind::Trace(s) => {
             let c = &s.corners;

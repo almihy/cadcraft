@@ -17,7 +17,7 @@ pub const LAYERS_LISTED: usize = 100;
 pub const STYLES_LISTED: usize = 40;
 pub const NOTES_LISTED: usize = 20;
 
-/// The summary: {unit, mm (millimetres to one unit), offset (when far out), extents [[x0, y0], [x1,
+/// The summary: {reader ([READER](crate::READER): the reader that made it), unit, mm (millimetres to one unit), offset (when far out), extents [[x0, y0], [x1,
 /// y1]] (mm, of the drawing's bulk; `outer` too when strays lie far beyond it), items (model space),
 /// kinds {kind: count}, sheets [{name, items}], layers [{name, items, kinds, off?, frozen?}] (most
 /// items first, up to LAYERS_LISTED; `layers_total` when there are more), blocks [{name, placed,
@@ -68,6 +68,7 @@ pub(crate) fn summary(o: &Opened) -> Value {
     let sheets: Vec<Value> = o.sheets().iter().map(|l| json!({"name": l.name, "items": l.entities.len()})).collect();
     let styles: Vec<Value> = d.text_styles.iter().take(STYLES_LISTED).map(|s| json!({"name": s.name, "font": s.font})).collect();
     let mut out = json!({
+        "reader": crate::READER,
         "unit": o.unit, "mm": o.mm,
         "items": d.model.len(), "kinds": kinds,
         "sheets": sheets, "layers": layers,

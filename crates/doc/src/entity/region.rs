@@ -243,7 +243,7 @@ mod tests {
         let mut r = Region { loops, acis: Some(std::sync::Arc::new(acis)) };
         assert_eq!(r.acis_now().map(|(_, d)| d), Some(Vec2::ZERO));
         for v in r.loops.iter_mut().flat_map(|l| l.vertices.iter_mut()) {
-            v.p = v.p + Vec2::new(100.0, -5.0);
+            v.p += Vec2::new(100.0, -5.0);
         }
         assert_eq!(r.acis_now().map(|(_, d)| d), Some(Vec2::new(100.0, -5.0)));
         // Turned: no longer the body.

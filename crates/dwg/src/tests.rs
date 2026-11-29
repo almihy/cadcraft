@@ -452,7 +452,7 @@ fn acis_region_is_written_as_its_body() {
     d.model.push(Entity::new(Handle(0x400), EntityKind::Region(region.clone())));
     let mut moved = region.clone();
     for v in moved.loops.iter_mut().flat_map(|l| l.vertices.iter_mut()) {
-        v.p = v.p + Vec2::new(50.0, 0.0);
+        v.p += Vec2::new(50.0, 0.0);
     }
     d.model.push(Entity::new(Handle(0x401), EntityKind::Region(moved)));
     let (bytes, unwritten) = crate::write(&d, "AC1032").unwrap();
