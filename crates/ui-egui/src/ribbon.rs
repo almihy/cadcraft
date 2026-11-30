@@ -252,18 +252,18 @@ fn columns_w(ui: &egui::Ui, cells: &[Cell]) -> f32 {
     cells.chunks(ROWS).map(|col| col.iter().map(|c| cell_w(ui, c)).fold(0.0, f32::max) + GAP).sum::<f32>() - GAP
 }
 
+/// A column of small things, exactly as wide as [`columns_w`] measured it and with its rows a
+/// fixed `ROW_H` apart, whatever each row draws.
 fn column(app: &CadApp, ui: &mut egui::Ui, cells: &'static [Cell], asked: &mut Asked) {
     let w = cells.iter().map(|c| cell_w(ui, c)).fold(0.0, f32::max);
-    ui.allocate_ui_with_layout(vec2(w, CONTENT_H), egui::Layout::top_down(egui::Align::Min), |ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
-        ui.add_space((CONTENT_H - ROWS as f32 * ROW_H) / 2.0);
-        for c in cells {
-            ui.allocate_ui_with_layout(vec2(w, ROW_H - 2.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                cell(app, ui, c, asked);
-            });
-        }
-    });
+    let (r, _) = ui.allocate_exact_size(vec2(w, CONTENT_H), Sense::hover());
+    let top = r.top() + (CONTENT_H - ROWS as f32 * ROW_H) / 2.0;
+    for (i, c) in cells.iter().enumerate() {
+        let row = Rect::from_min_size(pos2(r.left(), top + i as f32 * ROW_H), vec2(w, ROW_H - 2.0));
+        let mut row_ui = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        row_ui.spacing_mut().item_spacing.x = 0.0;
+        cell(app, &mut row_ui, c, asked);
+    }
 }
 
 // ---------------------------------------------------------------------------------- large buttons
@@ -424,7 +424,11 @@ fn title(ui: &mut egui::Ui, r: Rect, def: &'static PanelDef, asked: &mut Asked) 
 fn panel(app: &CadApp, ui: &mut egui::Ui, def: &'static PanelDef, w: f32, asked: &mut Asked) {
     let (r, _) = ui.allocate_exact_size(vec2(w, CONTENT_H + TITLE_H), Sense::hover());
     let content = Rect::from_min_size(pos2(r.left() + PAD, r.top()), vec2(w - 2.0 * PAD, CONTENT_H));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::left_to_right(egui::Align::Min)), |ui| items(app, ui, def, asked));
+    // In a child of its own: a scope would put the row's cursor back at the end of what the
+    // panel drew, and the next panel would start over this one when its tools are narrower than
+    // the panel (its name the wider).
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::left_to_right(egui::Align::Min)));
+    items(app, &mut inner, def, asked);
     title(ui, Rect::from_min_max(pos2(r.left(), r.bottom() - TITLE_H), r.max), def, asked);
     ui.painter().vline(r.right(), r.y_range().shrink(4.0), egui::Stroke::new(1.0, Tokens::get().border));
 }
@@ -637,11 +641,8 @@ mod controls {
         };
         let (now, list) = offered(app, control);
         ui.spacing_mut().interact_size.y = ROW_H - 4.0;
-        // ComboBox's width is its text's: the button adds its padding and arrow around it, so the
-        // whole stays inside the column the ribbon measured.
-        let s = ui.spacing();
-        let text_w = CONTROL_W - 2.0 * s.button_padding.x - s.icon_width - s.icon_spacing;
-        let resp = egui::ComboBox::from_id_salt(("ribbon_control", label)).width(text_w).selected_text(now.clone()).show_ui(ui, |ui| {
+        // The outer width: the drop-down fills the column the ribbon measured for it.
+        let resp = egui::ComboBox::from_id_salt(("ribbon_control", label)).width(CONTROL_W).selected_text(now.clone()).show_ui(ui, |ui| {
             for (name, value) in list {
                 if ui.selectable_label(name == now, &name).clicked() {
                     asked.run = Some((command, value));

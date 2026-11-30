@@ -569,6 +569,38 @@ mod tests {
         assert_eq!(select::select_window(&d, &Space::Model, small, false), vec![h]);
     }
 
+    /// A block reference's hit outlines are kept between picks (drawing a large block for every
+    /// cursor move made the cursor lag); an edited block is a new definition, so they are drawn
+    /// again from it and never picked from the old one.
+    #[test]
+    fn kept_hit_outlines_follow_an_edited_block() {
+        let mut d = Drawing::new_imperial();
+        let blk = (**drawing(1, 0).blocks.get("B").unwrap()).clone();
+        d.blocks.insert("B".into(), Arc::new(blk.clone()));
+        let insert = Insert {
+            block: "B".into(),
+            insert: v3(0.0, 0.0),
+            scale: Vec3::new(1.0, 1.0, 1.0),
+            rotation: 0.0,
+            attribs: Vec::new(),
+            cols: 1,
+            rows: 1,
+            col_spacing: 0.0,
+            row_spacing: 0.0,
+            clip: None,
+        };
+        let h = d.add(&Space::Model, Common::default(), EntityKind::Insert(insert)).unwrap();
+        assert_eq!(select::pick(&d, &Space::Model, Vec2::new(1.0, 0.0), 0.05), Some(h));
+        assert_eq!(select::pick(&d, &Space::Model, Vec2::new(1.0, 0.0), 0.05), Some(h), "picked again from the kept outlines");
+
+        let mut bigger = blk;
+        bigger.entities = EntityStore::new();
+        bigger.entities.push(Entity::new(cadcraft_doc::Handle(1_000_000), EntityKind::Circle(cadcraft_doc::Circle { center: v3(0.0, 0.0), radius: 3.0 })));
+        d.blocks.insert("B".into(), Arc::new(bigger));
+        assert_eq!(select::pick(&d, &Space::Model, Vec2::new(1.0, 0.0), 0.05), None, "the old circle is gone");
+        assert_eq!(select::pick(&d, &Space::Model, Vec2::new(3.0, 0.0), 0.05), Some(h));
+    }
+
     #[test]
     fn small_spaces_are_scanned() {
         let d = drawing(1, MIN_INDEXED - 1);

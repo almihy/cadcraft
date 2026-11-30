@@ -101,11 +101,14 @@ fn drawn_for_hits(e: &Entity) -> bool {
     }
 }
 
-/// An object's hit outlines, each with its bounds, as kept for the objects last tested.
+/// An object's hit outlines, each with its bounds, as kept for the objects last tested, with
+/// what they were drawn from.
 struct KeptHits {
     entity: Entity,
     tol: u64,
     context: u64,
+    /// The dimension styles, for a dimension or a multileader (drawn by them).
+    styles: Option<Vec<cadcraft_doc::DimStyle>>,
     polys: std::sync::Arc<Vec<(Bounds2, Vec<Vec2>)>>,
 }
 
@@ -113,8 +116,8 @@ static KEPT_HITS: std::sync::Mutex<Vec<KeptHits>> = std::sync::Mutex::new(Vec::n
 /// How many objects' outlines are kept: a pick tests a handful under the cursor.
 const KEPT_HITS_MAX: usize = 16;
 
-/// What else an object's drawn outlines depend on: the block definitions (by identity, so an
-/// edited block is a new one), the hidden layers, the dimension styles and the drawing's scale.
+/// What else an object's drawn outlines depend on, besides the dimension styles: the block
+/// definitions (by identity, so an edited block is a new one), the hidden layers and DIMSCALE.
 fn hits_context(d: &Drawing) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -125,7 +128,6 @@ fn hits_context(d: &Drawing) -> u64 {
     for l in d.layers.iter().filter(|l| !l.visible()) {
         l.name.hash(&mut h);
     }
-    format!("{:?}", d.dim_styles).hash(&mut h);
     d.header.f64("DIMSCALE", 1.0).to_bits().hash(&mut h);
     h.finish()
 }
@@ -140,9 +142,13 @@ fn hit_polylines_kept(d: &Drawing, e: &Entity, tol: f64) -> std::sync::Arc<Vec<(
     }
     let context = hits_context(d);
     let tol_bits = tol.to_bits();
+    let styled = matches!(e.kind, EntityKind::Dimension(_) | EntityKind::MLeader(_));
     {
         let mut kept = KEPT_HITS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(pos) = kept.iter().position(|k| k.tol == tol_bits && k.context == context && k.entity == *e) {
+        let same = |k: &KeptHits| {
+            k.tol == tol_bits && k.context == context && k.entity == *e && (!styled || k.styles.as_deref() == Some(d.dim_styles.as_slice()))
+        };
+        if let Some(pos) = kept.iter().position(same) {
             let k = kept.remove(pos);
             let polys = k.polys.clone();
             kept.push(k);
@@ -154,7 +160,8 @@ fn hit_polylines_kept(d: &Drawing, e: &Entity, tol: f64) -> std::sync::Arc<Vec<(
     while kept.len() >= KEPT_HITS_MAX {
         kept.remove(0);
     }
-    kept.push(KeptHits { entity: e.clone(), tol: tol_bits, context, polys: polys.clone() });
+    let styles = styled.then(|| d.dim_styles.clone());
+    kept.push(KeptHits { entity: e.clone(), tol: tol_bits, context, styles, polys: polys.clone() });
     polys
 }
 
