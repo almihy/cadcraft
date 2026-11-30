@@ -125,7 +125,7 @@ const ANNOTATION: PanelDef = PanelDef {
     items: &[
         Item::LargeSplit("Text", TEXTS),
         Item::LargeSplit("Dimension", DIMENSIONS),
-        Item::Col(&[Cell::SplitText(LEADERS), Cell::Text((Icon::Table, "table", "Table"))]),
+        Item::Col(&[Cell::SplitText(DIMENSIONS), Cell::SplitText(LEADERS), Cell::Text((Icon::Table, "table", "Table"))]),
     ],
     more: &[&[
         (Icon::TextStyle, "style", "Text Style"),
@@ -146,10 +146,9 @@ const LAYERS: PanelDef = PanelDef {
                 Cell::Icon((Icon::LayerIso, "layiso", "Isolate")),
                 Cell::Icon((Icon::LayerFreeze, "layfrz", "Freeze")),
                 Cell::Icon((Icon::LayerLock, "laylck", "Lock")),
-                Cell::Icon((Icon::MakeCurrent, "laymcur", "Make Current")),
+                Cell::Text((Icon::MakeCurrent, "laymcur", "Make Current")),
             ]),
-            Cell::Icon((Icon::LayerMatch, "laymch", "Match Layer")),
-            Cell::Icon((Icon::LayerPrev, "layerp", "Previous")),
+            Cell::Row(&[Cell::Icon((Icon::LayerPrev, "layerp", "Previous")), Cell::Text((Icon::LayerMatch, "laymch", "Match Layer"))]),
         ]),
     ],
     more: &[&[

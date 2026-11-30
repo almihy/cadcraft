@@ -2,17 +2,18 @@
 //! (the Tool Sets are AutoCAD for Mac's). It is a second face over the same commands: every
 //! button starts a command of the catalog, and nothing here knows what a command does.
 //!
-//! A tab is a row of panels. A panel holds large buttons (an icon over its name), small ones two
+//! A tab is a row of panels. A panel holds large buttons (an icon over its name), small ones three
 //! rows high (an icon, with or without its name), split buttons (the last variant picked, with a
 //! list of the others) and a few drop-down controls (the current layer, colour, lineweight and
 //! linetype). A panel's name is a button that lists every tool of the panel, those used less
 //! often too. When the window is too narrow for a tab's panels, those on the right fold into one
 //! button each that opens the panel below it.
 //!
-//! What is on it follows what AutoCAD shows on screen (observed, and Autodesk's public help). How
-//! it is drawn follows BIMCraft's ribbon (large buttons 64 high, small tools in two rows, the
-//! panel's name under its tools as the button to its list), so the two editors read as one
-//! family in a host that has both. The icons are CADCraft's own (`icons.rs`).
+//! What is on it, and how it is laid out, follows what AutoCAD shows on screen (observed, and
+//! Autodesk's public help): large buttons with a 32 px icon over their name and a split button's
+//! arrow under it, small tools of 16 px in three rows, the panel's name in a strip under its
+//! tools as the button to its list, and the open tab joined to its panels. The icons are
+//! CADCraft's own (`icons.rs`).
 
 use egui::{Rect, Sense, pos2, vec2};
 use serde_json::json;
@@ -74,22 +75,24 @@ pub struct TabDef {
     pub panels: &'static [PanelDef],
 }
 
-const TAB_H: f32 = 26.0;
-const CONTENT_H: f32 = 64.0;
-const TITLE_H: f32 = 20.0;
+const TAB_H: f32 = 24.0;
+const CONTENT_H: f32 = 72.0;
+const TITLE_H: f32 = 18.0;
 /// The ribbon's whole height: its tabs, a panel's content and its title.
 pub const HEIGHT: f32 = TAB_H + CONTENT_H + TITLE_H + 6.0;
-const ROW_H: f32 = 29.0;
-const SMALL: f32 = 30.0;
+const ROW_H: f32 = 23.0;
+/// A small tool's icon cell.
+const SMALL: f32 = 24.0;
+const SMALL_ICON: f32 = 16.0;
 /// The rows a panel's small tools stand in.
-const ROWS: usize = 2;
+const ROWS: usize = 3;
 const ARROW_W: f32 = 12.0;
-const LARGE_ICON: f32 = 24.0;
-const LARGE_MIN_W: f32 = 48.0;
-const CONTROL_W: f32 = 132.0;
+const LARGE_ICON: f32 = 32.0;
+const LARGE_MIN_W: f32 = 44.0;
+const CONTROL_W: f32 = 150.0;
 const FOLDED_W: f32 = 62.0;
 const PAD: f32 = 4.0;
-const FONT: f32 = 11.5;
+const FONT: f32 = 12.0;
 
 fn font() -> egui::FontId {
     egui::FontId::proportional(FONT)
@@ -196,7 +199,7 @@ fn small_button(ui: &mut egui::Ui, tool: Tool, with_text: bool, w: f32, asked: &
         return;
     }
     hover_fill(ui, r, &resp);
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + SMALL / 2.0, r.center().y), vec2(17.0, 17.0)), icon, false);
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + SMALL / 2.0, r.center().y), vec2(SMALL_ICON, SMALL_ICON)), icon, false);
     if with_text {
         let name = crate::i18n::t(label);
         ui.painter().text(pos2(r.left() + SMALL, r.center().y), egui::Align2::LEFT_CENTER, name, font(), Tokens::get().text);
@@ -234,7 +237,7 @@ fn cell(app: &CadApp, ui: &mut egui::Ui, c: &Cell, asked: &mut Asked) {
     }
 }
 
-/// Small things stand two rows high: a list of more than two goes on in the next column.
+/// Small things stand three rows high: a list of more than three goes on in the next column.
 fn columns(app: &CadApp, ui: &mut egui::Ui, cells: &'static [Cell], asked: &mut Asked) {
     for pair in cells.chunks(ROWS) {
         column(app, ui, pair, asked);
@@ -267,12 +270,12 @@ fn large_w(ui: &egui::Ui, label: &str) -> f32 {
     (w + 10.0).max(LARGE_MIN_W)
 }
 
-/// A large button's icon and name; `arrow` draws the split button's mark after the name.
+/// A large button's icon and name; `arrow` draws the split button's mark under the name.
 fn paint_large(ui: &egui::Ui, r: Rect, icon: Icon, label: &str, arrow: bool) {
     let t = Tokens::get();
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.top() + 5.0 + LARGE_ICON / 2.0), vec2(LARGE_ICON, LARGE_ICON)), icon, false);
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.top() + 3.0 + LARGE_ICON / 2.0), vec2(LARGE_ICON, LARGE_ICON)), icon, false);
     let (a, b) = two_lines(&crate::i18n::t(label));
-    let y = r.top() + LARGE_ICON + 15.0;
+    let y = r.top() + LARGE_ICON + 12.0;
     ui.painter().text(pos2(r.center().x, y), egui::Align2::CENTER_CENTER, a, font(), t.text);
     let last = match b {
         Some(b) => {
@@ -282,8 +285,7 @@ fn paint_large(ui: &egui::Ui, r: Rect, icon: Icon, label: &str, arrow: bool) {
         None => y,
     };
     if arrow {
-        let w = text_w(ui, &crate::i18n::t(label).rsplit(' ').next().unwrap_or_default().to_string());
-        chevron(ui, pos2((r.center().x + w / 2.0 + 6.0).min(r.right() - 5.0), last + 1.0));
+        chevron(ui, pos2(r.center().x, last + 12.0));
     }
 }
 
@@ -305,7 +307,7 @@ fn large(ui: &mut egui::Ui, tool: Tool, asked: &mut Asked) {
 fn large_split(ui: &mut egui::Ui, caption: &'static str, tools: &'static [Tool], asked: &mut Asked) {
     let shown = picked(ui, tools);
     let (r, _) = ui.allocate_exact_size(vec2(large_w(ui, caption), CONTENT_H), Sense::hover());
-    let split = r.top() + LARGE_ICON + 8.0;
+    let split = r.top() + LARGE_ICON + 5.0;
     let upper = Rect::from_min_max(r.min, pos2(r.right(), split));
     let lower = Rect::from_min_max(pos2(r.left(), split), r.max);
     let run = ui.interact(upper, ui.scope_id().with(("rb_run", caption)), Sense::click());
@@ -407,6 +409,7 @@ fn title(ui: &mut egui::Ui, r: Rect, def: &'static PanelDef, asked: &mut Asked) 
     let w = text_w(ui, &name) + 16.0;
     let hit = Rect::from_center_size(r.center(), vec2(w + 8.0, r.height()));
     let resp = ui.interact(hit, ui.scope_id().with(("rb_title", def.name)), Sense::click());
+    ui.painter().rect_filled(r, 0.0, t.chrome);
     hover_fill(ui, hit, &resp);
     ui.painter().text(pos2(r.center().x - 6.0, r.center().y), egui::Align2::CENTER_CENTER, name, font(), t.text_dim);
     chevron(ui, pos2(r.center().x + w / 2.0 - 5.0, r.center().y));
@@ -463,7 +466,8 @@ fn tab_row(app: &mut CadApp, ui: &mut egui::Ui, row: Rect) {
         let active = app.ui.ribbon_tab == tab.name;
         let resp = ui.interact(r, ui.scope_id().with(("rb_tab", tab.name)), Sense::click());
         if active {
-            ui.painter().rect_filled(r.shrink2(vec2(1.0, 3.0)), 4.0, t.accent.gamma_multiply(0.28));
+            let top = egui::CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 };
+            ui.painter().rect_filled(Rect::from_min_max(pos2(r.left(), r.top() + 3.0), r.max), top, t.panel);
         } else if resp.hovered() {
             ui.painter().rect_filled(r.shrink2(vec2(0.0, 3.0)), 3.0, t.control_hover.gamma_multiply(0.5));
         }
