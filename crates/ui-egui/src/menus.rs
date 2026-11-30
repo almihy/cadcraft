@@ -521,7 +521,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             Ok(Value::Null)
         }
         "ui.start" => {
-            app.ui.start_tab = true;
+            app.ui.start_tab = !app.hosted;
             Ok(Value::Null)
         }
         // The expanded command history (AutoCAD's text window; TEXTSCR opens it).

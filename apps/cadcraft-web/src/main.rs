@@ -165,10 +165,11 @@ mod web {
                     canvas,
                     options,
                     Box::new(move |cc| {
-                        // Embedded, the host sends the drawing: start on the Start tab, not Drawing1.
+                        // Embedded, the host sends the drawing: no Drawing1, and no Start tab or page (`hosted`).
                         let session = if app_bridge.is_some() { Session::empty() } else { Session::new() };
                         let control = crate::api::install(cc.egui_ctx.clone());
                         let mut app = CadApp::new(session, services()).with_control(control);
+                        app.hosted = app_bridge.is_some();
                         app.system_languages =
                             web_sys::window().map(|w| w.navigator().languages().iter().filter_map(|v| v.as_string()).collect()).unwrap_or_default();
                         if let Some(profile) = cc.storage.and_then(|s| s.get_string(cadcraft_ui_egui::options::PROFILE_KEY)) {

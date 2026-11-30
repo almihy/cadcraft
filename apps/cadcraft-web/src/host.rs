@@ -18,8 +18,8 @@
 //! - `cadcraft:dirty` whenever unsaved changes appear or go away, `cadcraft:failed` when the app
 //!   couldn't start.
 //!
-//! In both host modes the app starts on the Start tab rather than an empty Drawing1, and the
-//! host guards leaving the page.
+//! In both host modes the app starts with no drawing (not an empty Drawing1) and shows no Start
+//! tab or Start page, only the drawings the host opens; the host guards leaving the page.
 
 use std::cell::RefCell;
 use std::rc::Rc;

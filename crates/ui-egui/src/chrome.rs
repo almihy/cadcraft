@@ -230,10 +230,12 @@ pub fn file_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
                 x += w;
                 (resp.clicked(), close, resp)
             };
-        let (c, _, _) =
-            tab(ui, crate::tl!("Start"), false, app.ui.start_tab || app.session.docs.is_empty(), false, 110.0, ui.scope_id().with("tab_start"));
-        if c {
-            app.ui.start_tab = true;
+        if !app.hosted {
+            let (c, _, _) =
+                tab(ui, crate::tl!("Start"), false, app.ui.start_tab || app.session.docs.is_empty(), false, 110.0, ui.scope_id().with("tab_start"));
+            if c {
+                app.ui.start_tab = true;
+            }
         }
         let mut switch_to = None;
         let mut close = None;

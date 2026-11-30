@@ -305,6 +305,9 @@ pub struct CadApp {
     /// Drawings being read on worker threads ([`opening`]).
     pub opening: opening::Opening,
     pub integrated_titlebar: bool,
+    /// A page supplies the drawing (the web app's host modes): no Start tab or Start page, only the
+    /// drawings it opens.
+    pub hosted: bool,
     control_rx: Option<Receiver<ControlRequest>>,
     /// Fresh surface and identity snapshot (see [`capture`]).
     pub(crate) capture_geometry: Option<capture::CaptureGeometry>,
@@ -399,6 +402,7 @@ impl CadApp {
             status: None,
             opening: opening::Opening::default(),
             integrated_titlebar: false,
+            hosted: false,
             control_rx: None,
             capture_geometry: None,
             capture_epoch: 0,
@@ -1123,7 +1127,7 @@ impl CadApp {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
             if has_doc {
                 docking::show(self, ui);
-            } else {
+            } else if !self.hosted {
                 chrome::start_page(self, ui);
             }
         });
