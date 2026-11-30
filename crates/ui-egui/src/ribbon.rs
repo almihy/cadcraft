@@ -91,7 +91,10 @@ const LARGE_ICON: f32 = 32.0;
 const LARGE_MIN_W: f32 = 44.0;
 const CONTROL_W: f32 = 150.0;
 const FOLDED_W: f32 = 62.0;
-const PAD: f32 = 4.0;
+/// The room inside a panel, at each side.
+const PAD: f32 = 8.0;
+/// The room between a panel's buttons and columns: the same everywhere.
+const GAP: f32 = 6.0;
 const FONT: f32 = 12.0;
 
 fn font() -> egui::FontId {
@@ -239,13 +242,14 @@ fn cell(app: &CadApp, ui: &mut egui::Ui, c: &Cell, asked: &mut Asked) {
 
 /// Small things stand three rows high: a list of more than three goes on in the next column.
 fn columns(app: &CadApp, ui: &mut egui::Ui, cells: &'static [Cell], asked: &mut Asked) {
-    for pair in cells.chunks(ROWS) {
-        column(app, ui, pair, asked);
+    // The panel's spacing puts GAP between the columns.
+    for col in cells.chunks(ROWS) {
+        column(app, ui, col, asked);
     }
 }
 
 fn columns_w(ui: &egui::Ui, cells: &[Cell]) -> f32 {
-    cells.chunks(ROWS).map(|pair| pair.iter().map(|c| cell_w(ui, c)).fold(0.0, f32::max) + 2.0).sum::<f32>() - 2.0
+    cells.chunks(ROWS).map(|col| col.iter().map(|c| cell_w(ui, c)).fold(0.0, f32::max) + GAP).sum::<f32>() - GAP
 }
 
 fn column(app: &CadApp, ui: &mut egui::Ui, cells: &'static [Cell], asked: &mut Asked) {
@@ -330,24 +334,24 @@ fn item_w(ui: &egui::Ui, item: &Item) -> f32 {
         Item::Large((_, _, label)) => large_w(ui, label),
         Item::LargeSplit(caption, _) => large_w(ui, caption),
         Item::Col(cells) => columns_w(ui, cells),
-        Item::Sep => 7.0,
+        Item::Sep => 1.0,
     }
 }
 
 fn panel_w(ui: &egui::Ui, def: &PanelDef) -> f32 {
-    let items: f32 = def.items.iter().map(|i| item_w(ui, i) + 2.0).sum();
+    let items: f32 = def.items.iter().map(|i| item_w(ui, i)).sum::<f32>() + GAP * def.items.len().saturating_sub(1) as f32;
     (items + 2.0 * PAD).max(text_w(ui, &crate::i18n::t(def.name)) + 26.0)
 }
 
 fn items(app: &CadApp, ui: &mut egui::Ui, def: &'static PanelDef, asked: &mut Asked) {
-    ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+    ui.spacing_mut().item_spacing = vec2(GAP, 0.0);
     for item in def.items {
         match item {
             Item::Large(tool) => large(ui, *tool, asked),
             Item::LargeSplit(caption, tools) => large_split(ui, caption, tools, asked),
             Item::Col(cells) => columns(app, ui, cells, asked),
             Item::Sep => {
-                let (r, _) = ui.allocate_exact_size(vec2(5.0, CONTENT_H), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(vec2(1.0, CONTENT_H), Sense::hover());
                 ui.painter().vline(r.center().x, r.y_range().shrink(6.0), egui::Stroke::new(1.0, Tokens::get().border));
             }
         }
@@ -633,7 +637,11 @@ mod controls {
         };
         let (now, list) = offered(app, control);
         ui.spacing_mut().interact_size.y = ROW_H - 4.0;
-        let resp = egui::ComboBox::from_id_salt(("ribbon_control", label)).width(CONTROL_W - 8.0).selected_text(now.clone()).show_ui(ui, |ui| {
+        // ComboBox's width is its text's: the button adds its padding and arrow around it, so the
+        // whole stays inside the column the ribbon measured.
+        let s = ui.spacing();
+        let text_w = CONTROL_W - 2.0 * s.button_padding.x - s.icon_width - s.icon_spacing;
+        let resp = egui::ComboBox::from_id_salt(("ribbon_control", label)).width(text_w).selected_text(now.clone()).show_ui(ui, |ui| {
             for (name, value) in list {
                 if ui.selectable_label(name == now, &name).clicked() {
                     asked.run = Some((command, value));

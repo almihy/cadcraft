@@ -91,10 +91,93 @@ fn dist_to_polyline(pts: &[Vec2], p: Vec2) -> f64 {
     pts.windows(2).filter_map(|w| Some(Line::new(*w.first()?, *w.get(1)?).dist(p))).fold(f64::INFINITY, f64::min)
 }
 
+/// Whether `e`'s hit outlines are drawn from the whole object (a block reference, a dimension, a
+/// multileader, a pattern hatch): costly, as the object may be a whole drawing in one block.
+fn drawn_for_hits(e: &Entity) -> bool {
+    match &e.kind {
+        EntityKind::Insert(_) | EntityKind::Dimension(_) | EntityKind::MLeader(_) => true,
+        EntityKind::Hatch(h) => !h.solid && h.gradient.is_none() && !h.pattern.eq_ignore_ascii_case("SOLID"),
+        _ => false,
+    }
+}
+
+/// An object's hit outlines, each with its bounds, as kept for the objects last tested.
+struct KeptHits {
+    entity: Entity,
+    tol: u64,
+    context: u64,
+    polys: std::sync::Arc<Vec<(Bounds2, Vec<Vec2>)>>,
+}
+
+static KEPT_HITS: std::sync::Mutex<Vec<KeptHits>> = std::sync::Mutex::new(Vec::new());
+/// How many objects' outlines are kept: a pick tests a handful under the cursor.
+const KEPT_HITS_MAX: usize = 16;
+
+/// What else an object's drawn outlines depend on: the block definitions (by identity, so an
+/// edited block is a new one), the hidden layers, the dimension styles and the drawing's scale.
+fn hits_context(d: &Drawing) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (name, b) in &d.blocks {
+        name.hash(&mut h);
+        (std::sync::Arc::as_ptr(b) as usize).hash(&mut h);
+    }
+    for l in d.layers.iter().filter(|l| !l.visible()) {
+        l.name.hash(&mut h);
+    }
+    format!("{:?}", d.dim_styles).hash(&mut h);
+    d.header.f64("DIMSCALE", 1.0).to_bits().hash(&mut h);
+    h.finish()
+}
+
+/// `e`'s hit outlines with their bounds: built once for an object drawn whole (see
+/// [`drawn_for_hits`]) and kept while it, its blocks and its styles are unchanged, so moving the
+/// cursor over a large block does not draw the block again on every move.
+fn hit_polylines_kept(d: &Drawing, e: &Entity, tol: f64) -> std::sync::Arc<Vec<(Bounds2, Vec<Vec2>)>> {
+    let with_bounds = |polys: Vec<Vec<Vec2>>| std::sync::Arc::new(polys.into_iter().map(|pl| (Bounds2::from_points(pl.iter().copied()), pl)).collect::<Vec<_>>());
+    if !drawn_for_hits(e) {
+        return with_bounds(hit_polylines(d, e, tol));
+    }
+    let context = hits_context(d);
+    let tol_bits = tol.to_bits();
+    {
+        let mut kept = KEPT_HITS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(pos) = kept.iter().position(|k| k.tol == tol_bits && k.context == context && k.entity == *e) {
+            let k = kept.remove(pos);
+            let polys = k.polys.clone();
+            kept.push(k);
+            return polys;
+        }
+    }
+    let polys = with_bounds(hit_polylines(d, e, tol));
+    let mut kept = KEPT_HITS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    while kept.len() >= KEPT_HITS_MAX {
+        kept.remove(0);
+    }
+    kept.push(KeptHits { entity: e.clone(), tol: tol_bits, context, polys: polys.clone() });
+    polys
+}
+
+/// How far `p` is from `b` (0 inside it).
+fn dist_to_bounds(b: &Bounds2, p: Vec2) -> f64 {
+    if b.is_empty() {
+        return f64::INFINITY;
+    }
+    let dx = (b.min.x - p.x).max(p.x - b.max.x).max(0.0);
+    let dy = (b.min.y - p.y).max(p.y - b.max.y).max(0.0);
+    dx.hypot(dy)
+}
+
 /// Distance from `p` to the entity (0 inside text boxes and solid fills).
 pub fn entity_distance(d: &Drawing, e: &Entity, p: Vec2, tol: f64) -> f64 {
-    let polys = hit_polylines(d, e, tol);
-    let mut best = polys.iter().map(|pl| dist_to_polyline(pl, p)).fold(f64::INFINITY, f64::min);
+    let polys = hit_polylines_kept(d, e, tol);
+    // Outlines whose bounds are further than the nearest found so far cannot be nearer.
+    let mut best = f64::INFINITY;
+    for (b, pl) in polys.iter() {
+        if dist_to_bounds(b, p) < best {
+            best = best.min(dist_to_polyline(pl, p));
+        }
+    }
     let filled = matches!(e.kind, EntityKind::Text(_) | EntityKind::MText(_) | EntityKind::AttDef(_) | EntityKind::Table(_))
         || matches!(e.kind, EntityKind::Tolerance(_));
     if (filled && entity_bounds(d, e, 0).contains(p)) || in_text(d, e, p) {
