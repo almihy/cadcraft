@@ -180,7 +180,8 @@ fn modern_region() -> Drawing {
     let d = cadcraft_io::read_dxf(foreign_dxf().as_bytes()).unwrap();
     let dwg = cadcraft_io::write_with(&d, "a.dwg", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
     let back = cadcraft_io::read(&dwg, "a.dwg").unwrap();
-    let dxf = cadcraft_io::write_with(&back, "b.dxf", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
+    let dxf =
+        cadcraft_io::write_with(&back, "b.dxf", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
     cadcraft_io::read_dxf(&dxf).unwrap()
 }
 
@@ -195,10 +196,13 @@ fn region_handle(d: &Drawing) -> cadcraft_doc::Handle {
 fn pairs(dxf: &[u8]) -> Vec<(i32, String)> {
     let text = String::from_utf8_lossy(dxf).to_string();
     let lines: Vec<&str> = text.lines().collect();
-    lines.chunks(2).filter_map(|p| match p {
-        [c, v] => Some((c.trim().parse().ok()?, v.trim().to_string())),
-        _ => None,
-    }).collect()
+    lines
+        .chunks(2)
+        .filter_map(|p| match p {
+            [c, v] => Some((c.trim().parse().ok()?, v.trim().to_string())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// For each `ACDSRECORD` of a DXF's data store, the type of the entity its 320 group names (None
@@ -246,7 +250,9 @@ fn an_edited_foreign_region_saved_as_a_dxf_of_2013_on_keeps_no_data_store_record
     let d = modern_region();
     let h = region_handle(&d);
     assert!(d.foreign.data_store_entities().contains(&h), "the region's body is in the data store as read");
-    let save = |d: &Drawing| cadcraft_io::write_with(d, "c.dxf", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
+    let save = |d: &Drawing| {
+        cadcraft_io::write_with(d, "c.dxf", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap()
+    };
     // Unedited: its record stays, naming the REGION.
     let same = record_owners(&save(&d));
     assert_eq!(same, vec![(h.hex().to_uppercase(), Some("REGION".to_string()))]);
@@ -278,17 +284,20 @@ fn an_edited_foreign_region_saved_as_a_dwg_of_2013_on_keeps_no_body_for_its_poly
         let h = region_handle(&d);
         let mut e = d.clone();
         assert!(e.model.modify(h, |x| x.kind.transform(&cadcraft_geom::Mat3::scale_about(Vec2::ZERO, 2.0))));
-        let out = cadcraft_io::write_with(&e, "c.dwg", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
+        let out =
+            cadcraft_io::write_with(&e, "c.dwg", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
         let back = cadcraft_io::read(&out, "c.dwg").unwrap();
         assert_eq!(regions(&back).len(), 1, "read back as one region");
         assert!(regions(&back)[0].acis.is_none(), "CADCraft's own now");
         assert!((regions(&back)[0].area() - 4.0 * area()).abs() < 1e-3);
         assert!(back.foreign.data_store_entities().is_empty(), "no body kept for its polylines");
         // And on to a DXF of 2018: no record.
-        let dxf = cadcraft_io::write_with(&back, "d.dxf", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
+        let dxf =
+            cadcraft_io::write_with(&back, "d.dxf", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
         assert!(record_owners(&dxf).is_empty());
         // Unedited, the DWG keeps the body.
-        let kept = cadcraft_io::write_with(&d, "u.dwg", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
+        let kept =
+            cadcraft_io::write_with(&d, "u.dwg", &cadcraft_io::SaveOptions { version: Some(cadcraft_io::Version::R2018), binary: false }).unwrap();
         assert_eq!(acis(&cadcraft_io::read(&kept, "u.dwg").unwrap()).len(), 1);
     }
 }

@@ -650,8 +650,17 @@ fn set_class_number(tags: &mut [Tag], n: i64) {
 /// Most groups of a data store section kept (a damaged file's can be endless).
 const MAX_DATA_STORE_GROUPS: usize = 1 << 26;
 
+/// Whether an entity of DXF type `kind` keeps its ACIS geometry in the data store from 2013 on: a
+/// 3D solid, region, body or surface.
+fn modeler(kind: &str) -> bool {
+    let k = up(kind.trim());
+    matches!(k.as_str(), "3DSOLID" | "REGION" | "BODY") || k.ends_with("SURFACE")
+}
+
 /// Write the drawing's kept data store section (ACDSDATA) before the end of `tags`, without the
-/// records of entities that are no longer written. Only for files of AutoCAD 2013 and later
+/// records of entities that are no longer written as modeler entities: one removed, or a region
+/// of another program's edited otherwise than moved, now CADCraft's own polylines (the first with
+/// the region's handle), which a record must not name. Only for files of AutoCAD 2013 and later
 /// (`modern`), whose solids, regions and bodies keep their geometry there; the DWG bridge reads it
 /// too. Nothing is written when no record's entity remains.
 pub(crate) fn data_store(tags: &mut Vec<Tag>, d: &Drawing, modern: bool) {
@@ -659,7 +668,18 @@ pub(crate) fn data_store(tags: &mut Vec<Tag>, d: &Drawing, modern: bool) {
     if !modern || ds.is_empty() {
         return;
     }
-    let written: HashSet<String> = tags.iter().filter(|t| t.code == 5).map(|t| norm(&t.str())).collect();
+    // The handles written of modeler entities: each group 5 under the group 0 naming its type.
+    let mut written: HashSet<String> = HashSet::new();
+    let mut kind = String::new();
+    for t in tags.iter() {
+        match t.code {
+            0 => kind = t.str().to_string(),
+            5 if modeler(&kind) => {
+                written.insert(norm(&t.str()));
+            }
+            _ => {}
+        }
+    }
     // The section's own groups before its first record, then its schemas and records.
     let mut out: Vec<Tag> = vec![Tag::s(0, "SECTION"), Tag::s(2, "ACDSDATA")];
     let first = ds.iter().position(|t| t.code == 0).unwrap_or(ds.len());
