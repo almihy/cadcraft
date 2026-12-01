@@ -308,6 +308,9 @@ pub struct CadApp {
     /// A page supplies the drawing (the web app's host modes): no Start tab or Start page, only the
     /// drawings it opens.
     pub hosted: bool,
+    /// Room the host page keeps at the right end of the ribbon's bar for its own controls (its
+    /// Save and the file's actions, drawn over the canvas), in points (`ui.host.bar`).
+    pub host_bar_reserve: f32,
     control_rx: Option<Receiver<ControlRequest>>,
     /// Fresh surface and identity snapshot (see [`capture`]).
     pub(crate) capture_geometry: Option<capture::CaptureGeometry>,
@@ -403,6 +406,7 @@ impl CadApp {
             opening: opening::Opening::default(),
             integrated_titlebar: false,
             hosted: false,
+            host_bar_reserve: 0.0,
             control_rx: None,
             capture_geometry: None,
             capture_epoch: 0,

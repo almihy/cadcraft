@@ -169,6 +169,16 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
     if id == "ui.shortcuts" {
         return Some(crate::keys::command(app, params));
     }
+    // A host page that draws its own controls over the right end of the ribbon's bar: `{reserve}`
+    // keeps that many points free there (the drawing's name stays clear of it). The answer says
+    // which theme the app shows, so the host can draw its controls to match.
+    if id == "ui.host.bar" {
+        if let Some(reserve) = params.get("reserve").and_then(Value::as_f64) {
+            app.host_bar_reserve = (reserve as f32).clamp(0.0, 2000.0);
+        }
+        let dark = crate::theme::active() == egui::Theme::Dark;
+        return Some(Ok(json!({"reserve": app.host_bar_reserve, "theme": if dark { "dark" } else { "light" }})));
+    }
     if matches!(id, "ui.dock" | "ui.dock.reset") {
         return Some(crate::docking::command(app, id == "ui.dock.reset", params));
     }

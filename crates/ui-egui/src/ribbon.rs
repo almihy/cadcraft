@@ -541,7 +541,13 @@ pub fn bar(app: &mut CadApp, ui: &mut egui::Ui) {
         }
         if let Ok(st) = app.session.state() {
             let title = if st.title.contains('.') { st.title.clone() } else { format!("{}.dwg", st.title) };
-            ui.painter().text(pos2(r.center().x.max(x + 60.0), r.center().y), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(12.5), t.text_dim);
+            // Centred, but clear of the bar's buttons and of the room a host keeps at its right end.
+            let half = text_w(ui, &title) / 2.0;
+            let right = r.right() - app.host_bar_reserve - 12.0 - half;
+            let cx = r.center().x.min(right).max(x + 60.0);
+            if cx <= right + 0.5 {
+                ui.painter().text(pos2(cx, r.center().y), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(12.5), t.text_dim);
+            }
         }
     });
     if let Some(id) = chosen {
