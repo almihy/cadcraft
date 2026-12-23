@@ -1,0 +1,633 @@
+//! Drawings of a set joined into one: a layout a sheet, and the sheets' models side by side in model space.
+//!
+//! Revit writes a set as a DWG a sheet; what a contractor works in is one DWG with a tab a sheet. Each drawing's
+//! layouts become tabs of the one drawing, named after its sheet, and its model space is moved along X past the ones
+//! before it, by a round distance and never in Y or in scale, so grids stay in line from plan to plan; its viewports look
+//! where their part of the model now is.
+//!
+//! Layers of one name are one (a set comes of one export, with one setup). A style, a linetype or a block of a name
+//! already there is the same one when it draws the same, and is given a name of its own when it does not: Revit numbers
+//! its text styles anew in each file, so one name may be two widths of letter, and two sheets may each have a block of
+//! one name. Neither is drawn as the other's.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+use cadcraft_color::Color;
+use cadcraft_doc::{
+    BlockBoundsCache, Drawing, Entity, EntityKind, EntityStore, Handle, Layer, Layout, Lineweight, PageSetup, Space, Viewport, entity_bounds_cached,
+};
+use cadcraft_geom::{Bounds2, Mat3, Vec2};
+use cadcraft_render::paper::PAPER_SIZES;
+
+/// A sheet to join: the name its tab gets, and its drawing.
+pub struct Sheet {
+    pub name: String,
+    pub drawing: Drawing,
+}
+
+/// One drawing of `sheets`, in their order.
+pub fn join(sheets: Vec<Sheet>) -> Result<Drawing, String> {
+    let mut sheets = sheets.into_iter();
+    let first = sheets.next().ok_or("no sheets to join")?;
+    let mut d = first.drawing;
+    let unit = paper_unit(&d);
+    let mut taken = BTreeSet::from(["MODEL".to_string()]);
+    let mut at = d.extents(&Space::Model);
+    let mut mine = drawn(std::mem::take(&mut d.layouts));
+    if mine.is_empty() {
+        return Err(format!("the drawing of {} has no sheet in it", first.name));
+    }
+    name_tabs(&mut mine, &first.name, &mut taken, 0);
+    d.layouts = mine;
+    for mut l in std::mem::take(&mut d.layouts) {
+        page(&mut d, &mut l, unit);
+        d.layouts.push(l);
+    }
+    d.active_layout = d.layouts.first().map(|l| l.name.clone());
+    for s in sheets {
+        at = add(&mut d, s, at, &mut taken)?;
+    }
+    Ok(d)
+}
+
+/// The layouts with something on them: a file may carry an empty one beside the sheet's.
+fn drawn(layouts: Vec<Layout>) -> Vec<Layout> {
+    layouts.into_iter().filter(|l| l.entities.iter().any(|e| !matches!(e.kind, EntityKind::Viewport(_)))).collect()
+}
+
+/// How many millimetres a unit of the drawing's paper is, when it is one a page is measured in.
+fn paper_unit(d: &Drawing) -> Option<f64> {
+    match d.header.i64("INSUNITS", 0) {
+        1 => Some(25.4),
+        4 => Some(1.0),
+        _ => None,
+    }
+}
+
+/// The sheet's own page and viewport. Revit leaves every layout on a Letter page, whatever the sheet, so a tab would
+/// open on a corner of it: the page is the sheet's own size, the standard one it is within a hundredth of. And a
+/// layout has first a viewport that is the sheet itself: without it AutoCAD takes the first of the others for it, and
+/// that one shows nothing.
+fn page(d: &mut Drawing, l: &mut Layout, unit: Option<f64>) {
+    let mut cache = BlockBoundsCache::default();
+    let mut b = Bounds2::EMPTY;
+    // Not its views, whose frames may reach past the paper.
+    for e in l.entities.iter().filter(|e| !matches!(e.kind, EntityKind::Viewport(_))) {
+        b = b.union(&entity_bounds_cached(d, e, 0, &mut cache));
+    }
+    let (c, w, h) = if b.is_empty() { (Vec2::ZERO, 1.0, 1.0) } else { (b.center(), b.width().max(1e-6), b.height().max(1e-6)) };
+    let v = Viewport { center: c.to3(0.0), width: w, height: h, view_center: c, view_height: h, id: 1, ..Viewport::default() };
+    drop(cache);
+    let e = Entity::new(d.new_handle(), EntityKind::Viewport(v));
+    l.entities.push_front(e);
+    let Some(unit) = unit.filter(|_| !b.is_empty()) else { return };
+    // From the paper's corner, where the sheet's border starts, to its far one.
+    let (w, h) = (b.max.x.max(w) * unit, b.max.y.max(h) * unit);
+    let (short, long) = (w.min(h), w.max(h));
+    let near = |a: f64, b: f64| (a - b).abs() <= b * 0.01;
+    let paper = PAPER_SIZES.iter().find(|p| near(short, p.width_mm) && near(long, p.height_mm));
+    let (short, long) = paper.map_or((short, long), |p| (p.width_mm, p.height_mm));
+    l.page = PageSetup {
+        paper: paper.map_or_else(|| format!("Sheet ({short:.2} x {long:.2} MM)"), |p| p.name.into()),
+        width_mm: short,
+        height_mm: long,
+        margins_mm: [0.0; 4],
+        landscape: w > h,
+        paper_mm: unit == 1.0,
+        ..PageSetup::default()
+    };
+    l.limits = Some((Vec2::ZERO, b.max));
+    l.view = Some((c, b.height() * 1.05));
+}
+
+/// Name a drawing's tabs after its sheet, and put them after the `before` there are.
+fn name_tabs(layouts: &mut [Layout], sheet: &str, taken: &mut BTreeSet<String>, before: usize) {
+    layouts.sort_by_key(|l| l.tab_order);
+    for (i, l) in layouts.iter_mut().enumerate() {
+        l.name = free(&tab_name(sheet), taken);
+        l.tab_order = u32::try_from(before + i + 1).unwrap_or(u32::MAX);
+        l.limits = None;
+    }
+}
+
+/// A name AutoCAD takes for a layout: without the characters it refuses, 255 at most.
+fn tab_name(name: &str) -> String {
+    let n: String = name.chars().map(|c| if c.is_control() || "<>/\\\":;?*|,=`".contains(c) { '-' } else { c }).take(200).collect();
+    let n = n.trim().to_string();
+    if n.is_empty() { "Sheet".into() } else { n }
+}
+
+/// `name`, or the first of `name (2)`, `name (3)`… no other has; it is taken from now on.
+fn free(name: &str, taken: &mut BTreeSet<String>) -> String {
+    let mut out = name.to_string();
+    let mut n = 2usize;
+    while !taken.insert(out.to_uppercase()) {
+        out = format!("{name} ({n})");
+        n += 1;
+    }
+    out
+}
+
+/// A round length of about `x` or a little more: 1, 2 or 5 of a power of ten.
+fn round_up(x: f64) -> f64 {
+    let p = 10f64.powf(x.log10().floor());
+    [1.0, 2.0, 5.0, 10.0].into_iter().map(|m| m * p).find(|v| *v >= x).unwrap_or(x)
+}
+
+/// How far along X a model of bounds `b` goes to lie past what is there (`at`): a round step, with a gap of a tenth of
+/// the wider.
+fn past(at: &Bounds2, b: &Bounds2) -> f64 {
+    if at.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let gap = at.height().max(b.width()).max(b.height()) * 0.1;
+    let need = at.max.x + gap - b.min.x;
+    let step = round_up((b.width() + gap).max(1e-6) / 20.0);
+    (need / step).ceil() * step
+}
+
+fn add(d: &mut Drawing, s: Sheet, at: Bounds2, taken: &mut BTreeSet<String>) -> Result<Bounds2, String> {
+    let Sheet { name, drawing: mut src } = s;
+    src.layouts = drawn(std::mem::take(&mut src.layouts));
+    if src.layouts.is_empty() {
+        return Err(format!("the drawing of {name} has no sheet in it"));
+    }
+    let unit = paper_unit(&src);
+    let b = src.extents(&Space::Model);
+    let dx = past(&at, &b);
+    let shift = Mat3::translate(Vec2::new(dx, 0.0));
+    let names = styles_and_blocks(d, &mut src);
+
+    // The moved blocks of dimensions: each is the dimension's own picture, drawn where the dimension is.
+    let mut moved: BTreeSet<String> = BTreeSet::new();
+    let handles: HashMap<Handle, Handle> = src.model.iter().map(|e| (e.handle, d.new_handle())).collect();
+    let mut model = Vec::with_capacity(src.model.len());
+    for e in src.model.iter() {
+        let e = adopt(e, &handles, &names);
+        let e = shifted(e, &shift, &mut moved);
+        d.ensure_layer(&e.common.layer);
+        model.push(e);
+    }
+    for e in model {
+        d.model.push(e);
+    }
+    for n in moved {
+        if let Some(b) = d.blocks.get_mut(&n) {
+            let b = Arc::make_mut(b);
+            let mut ents = EntityStore::new();
+            for e in b.entities.iter() {
+                let mut e = (**e).clone();
+                e.kind.transform(&shift);
+                ents.push(e);
+            }
+            b.entities = ents;
+        }
+    }
+
+    let mut layouts = std::mem::take(&mut src.layouts);
+    let before = d.layouts.len();
+    name_tabs(&mut layouts, &name, taken, before);
+    for mut l in layouts {
+        let handles: HashMap<Handle, Handle> = l.entities.iter().map(|e| (e.handle, d.new_handle())).collect();
+        let mut ents = EntityStore::new();
+        for e in l.entities.iter() {
+            let mut e = adopt(e, &handles, &names);
+            if let EntityKind::Viewport(v) = &mut e.kind
+                && v.id != 1
+            {
+                v.view_center.x += dx; // it looks where its model now is
+            }
+            d.ensure_layer(&e.common.layer);
+            ents.push(e);
+        }
+        l.entities = ents;
+        page(d, &mut l, unit);
+        d.layouts.push(l);
+    }
+    let mut now = at;
+    if !b.is_empty() {
+        now = now.union(&Bounds2::new(b.min + Vec2::new(dx, 0.0), b.max + Vec2::new(dx, 0.0)));
+    }
+    Ok(now)
+}
+
+/// Moved by `m`; a dimension keeps the block it is drawn by, which goes to `moved` to be moved too.
+fn shifted(mut e: Entity, m: &Mat3, moved: &mut BTreeSet<String>) -> Entity {
+    let block = match &e.kind {
+        EntityKind::Dimension(x) => x.block.clone(),
+        _ => None,
+    };
+    e.kind.transform(m);
+    if let (EntityKind::Dimension(x), Some(n)) = (&mut e.kind, block) {
+        moved.insert(n.clone());
+        x.block = Some(n);
+    }
+    e
+}
+
+/// A copy of an entity for the joined drawing: its new handle, those it names, and its blocks by their names there.
+fn adopt(e: &Entity, handles: &HashMap<Handle, Handle>, names: &Names) -> Entity {
+    let mut e = e.clone();
+    if let Some(h) = handles.get(&e.handle) {
+        e.handle = *h;
+    }
+    match &mut e.kind {
+        EntityKind::Insert(i) => {
+            if let Some(n) = names.get(&i.block.to_uppercase()) {
+                i.block.clone_from(n);
+            }
+        }
+        EntityKind::MLeader(m) => {
+            if let Some(b) = &mut m.block
+                && let Some(n) = names.get(&b.block.to_uppercase())
+            {
+                b.block.clone_from(n);
+            }
+        }
+        EntityKind::Dimension(x) => {
+            x.assoc.clear();
+            if let Some(n) = x.block.as_ref().and_then(|b| names.get(&b.to_uppercase())) {
+                x.block = Some(n.clone());
+            }
+        }
+        EntityKind::Hatch(h) => h.loops.iter_mut().for_each(|l| {
+            l.sources = l.sources.iter().filter_map(|s| handles.get(s).copied()).collect();
+        }),
+        EntityKind::Viewport(v) => v.clip = v.clip.and_then(|c| handles.get(&c).copied()),
+        _ => {}
+    }
+    e
+}
+
+type Names = BTreeMap<String, String>;
+
+/// `name` as it is in the joined drawing.
+fn put(name: &mut String, names: &Names) {
+    if let Some(n) = names.get(&name.to_uppercase()) {
+        name.clone_from(n);
+    }
+}
+
+/// Bring in the records of `theirs` that `ours` lacks, one of a name `ours` has for something else under a name of its
+/// own: the names that changed, by their old ones in capitals.
+fn records<T: Clone + PartialEq>(ours: &mut Vec<T>, theirs: &[T], name: fn(&mut T) -> &mut String) -> Names {
+    let named = |t: &T| name(&mut t.clone()).clone();
+    let mut have: HashMap<String, usize> = ours.iter().enumerate().map(|(i, o)| (named(o).to_uppercase(), i)).collect();
+    let mut out = Names::new();
+    for t in theirs {
+        let mut t = t.clone();
+        let was = name(&mut t).clone();
+        let mut n = 1usize;
+        loop {
+            let up = name(&mut t).to_uppercase();
+            match have.get(&up).and_then(|i| ours.get(*i)) {
+                None => {
+                    have.insert(up, ours.len());
+                    ours.push(t.clone());
+                    break;
+                }
+                Some(o) => {
+                    let mut same = t.clone();
+                    name(&mut same).clone_from(&named(o));
+                    if same == *o {
+                        break;
+                    }
+                }
+            }
+            n += 1;
+            *name(&mut t) = format!("{was}_{n}");
+        }
+        if n > 1 {
+            out.insert(was.to_uppercase(), name(&mut t).clone());
+        }
+    }
+    out
+}
+
+/// Change every entity of a drawing, its blocks' and layouts' too.
+fn each(d: &mut Drawing, f: &dyn Fn(&mut Entity)) {
+    let go = |s: &EntityStore| {
+        let mut out = EntityStore::new();
+        for e in s.iter() {
+            let mut e = (**e).clone();
+            f(&mut e);
+            out.push(e);
+        }
+        out
+    };
+    d.model = go(&d.model);
+    for b in d.blocks.values_mut() {
+        let ents = go(&b.entities);
+        Arc::make_mut(b).entities = ents;
+    }
+    for l in &mut d.layouts {
+        l.entities = go(&l.entities);
+    }
+}
+
+/// Bring in the layers, linetypes, styles and blocks the joined drawing lacks: the blocks' names in it. The names of
+/// the others are changed in `src` itself.
+fn styles_and_blocks(d: &mut Drawing, src: &mut Drawing) -> Names {
+    let texts = records(&mut d.text_styles, &src.text_styles, |t| &mut t.name);
+    for x in src.linetypes.iter_mut().flat_map(|l| l.pattern.iter_mut()).filter_map(|x| x.style.as_mut()) {
+        put(x, &texts);
+    }
+    let lines = records(&mut d.linetypes, &src.linetypes, |t| &mut t.name);
+    src.layers.iter_mut().for_each(|l| put(&mut l.linetype, &lines));
+    // A layer both have is the joined drawing's; what was drawn by the other's look keeps that look as its own.
+    let have: HashMap<String, Layer> = d.layers.iter().map(|l| (l.name.to_uppercase(), l.clone())).collect();
+    let mut other: HashMap<String, (Layer, Layer)> = HashMap::new();
+    for l in &src.layers {
+        match have.get(&l.name.to_uppercase()) {
+            Some(o) => {
+                if !o.linetype.eq_ignore_ascii_case(&l.linetype) || o.color != l.color || o.lineweight != l.lineweight {
+                    other.insert(l.name.to_uppercase(), (o.clone(), l.clone()));
+                }
+            }
+            None => d.layers.push(l.clone()),
+        }
+    }
+    src.mleader_styles.iter_mut().for_each(|s| put(&mut s.text_style, &texts));
+    let mleaders = records(&mut d.mleader_styles, &src.mleader_styles, |t| &mut t.name);
+    src.table_styles.iter_mut().flat_map(|s| s.cell_styles.iter_mut()).for_each(|c| put(&mut c.text_style, &texts));
+    let cells = records(&mut d.table_styles, &src.table_styles, |t| &mut t.name);
+    src.mline_styles.iter_mut().flat_map(|s| s.elements.iter_mut()).for_each(|e| put(&mut e.linetype, &lines));
+    let mlines = records(&mut d.mline_styles, &src.mline_styles, |t| &mut t.name);
+    records(&mut d.plot_style_tables, &src.plot_style_tables, |t| &mut t.name);
+    each(src, &|e| {
+        put(&mut e.common.linetype, &lines);
+        if let Some((o, l)) = other.get(&e.common.layer.to_uppercase()) {
+            if e.common.linetype.eq_ignore_ascii_case("ByLayer") && !o.linetype.eq_ignore_ascii_case(&l.linetype) {
+                e.common.linetype.clone_from(&l.linetype);
+            }
+            if e.common.color == Color::ByLayer && o.color != l.color {
+                e.common.color = l.color;
+            }
+            if e.common.lineweight == Lineweight::ByLayer && o.lineweight != l.lineweight {
+                e.common.lineweight = l.lineweight;
+            }
+        }
+        match &mut e.kind {
+            EntityKind::Text(t) => put(&mut t.style, &texts),
+            EntityKind::MText(t) => put(&mut t.style, &texts),
+            EntityKind::AttDef(a) => put(&mut a.text.style, &texts),
+            EntityKind::Insert(i) => i.attribs.iter_mut().for_each(|a| put(&mut a.text.style, &texts)),
+            EntityKind::MLeader(m) => {
+                put(&mut m.style, &mleaders);
+                if let Some(t) = &mut m.text {
+                    put(&mut t.style, &texts);
+                }
+            }
+            EntityKind::Table(t) => put(&mut t.style, &cells),
+            EntityKind::MLine(m) => put(&mut m.style, &mlines),
+            EntityKind::Dimension(x) => {
+                if let Some(serde_json::Value::String(s)) = x.overrides.get_mut("textStyle") {
+                    put(s, &texts);
+                }
+            }
+            _ => {}
+        }
+    });
+    let names = block_names(d, src);
+    // A dimension style names its arrowheads' blocks.
+    for s in &mut src.dim_styles {
+        put(&mut s.text_style, &texts);
+        put(&mut s.arrow_block, &names);
+        put(&mut s.leader_arrow_block, &names);
+        [&mut s.dim_linetype, &mut s.ext_linetype1, &mut s.ext_linetype2].into_iter().for_each(|l| put(l, &lines));
+    }
+    let dims = records(&mut d.dim_styles, &src.dim_styles, |t| &mut t.name);
+    each(src, &|e| match &mut e.kind {
+        EntityKind::Dimension(x) => {
+            put(&mut x.style, &dims);
+            for k in ["arrowBlock", "leaderArrowBlock"] {
+                if let Some(serde_json::Value::String(s)) = x.overrides.get_mut(k) {
+                    put(s, &names);
+                }
+            }
+        }
+        EntityKind::Leader(l) => put(&mut l.style, &dims),
+        EntityKind::Tolerance(t) => put(&mut t.style, &dims),
+        _ => {}
+    });
+    bring(d, src, &names);
+    names
+}
+
+/// The name each block of `src` has in the joined drawing, by its own in capitals.
+fn block_names(d: &Drawing, src: &Drawing) -> Names {
+    let ours: HashMap<String, String> = d.blocks.keys().map(|k| (k.to_uppercase(), k.clone())).collect();
+    let is_space = |n: &str| n.to_uppercase().starts_with("*MODEL_SPACE") || n.to_uppercase().starts_with("*PAPER_SPACE");
+    // Which of the names both have draw the same, blocks within them too.
+    let mut same: HashMap<String, bool> = HashMap::new();
+    for n in src.blocks.keys() {
+        alike(d, src, n, &ours, &mut same, 0);
+    }
+    let mut taken: BTreeSet<String> = ours.keys().cloned().chain(src.blocks.keys().map(|k| k.to_uppercase())).collect();
+    let mut names = Names::new();
+    let mut next: HashMap<String, usize> = HashMap::new();
+    for n in src.blocks.keys() {
+        if is_space(n) {
+            continue;
+        }
+        let up = n.to_uppercase();
+        match ours.get(&up) {
+            Some(o) if same.get(&up).copied().unwrap_or(false) && !n.starts_with("*D") => {
+                names.insert(up, o.clone());
+                continue;
+            }
+            Some(_) => {
+                let base = if n.starts_with('*') { n.trim_end_matches(|c: char| c.is_ascii_digit()).to_string() } else { format!("{n}_") };
+                let k = next.entry(base.to_uppercase()).or_insert(2);
+                let fresh = loop {
+                    let c = format!("{base}{k}");
+                    *k += 1;
+                    if taken.insert(c.to_uppercase()) {
+                        break c;
+                    }
+                };
+                names.insert(up, fresh);
+            }
+            None => {
+                names.insert(up, n.clone());
+            }
+        }
+    }
+    names
+}
+
+/// Bring in the blocks of `src` that the joined drawing has none of.
+fn bring(d: &mut Drawing, src: &Drawing, names: &Names) {
+    for b in src.blocks.values() {
+        let Some(name) = names.get(&b.name.to_uppercase()) else { continue };
+        if d.blocks.contains_key(name) {
+            continue; // the same block
+        }
+        let mut nb = (**b).clone();
+        nb.name.clone_from(name);
+        let handles: HashMap<Handle, Handle> = b.entities.iter().map(|e| (e.handle, d.new_handle())).collect();
+        nb.entities = EntityStore::new();
+        for e in b.entities.iter() {
+            let e = adopt(e, &handles, names);
+            d.ensure_layer(&e.common.layer);
+            nb.entities.push(e);
+        }
+        d.blocks.insert(name.clone(), Arc::new(nb));
+    }
+}
+
+/// Whether the block `name` of `src` draws the same as the one of that name in `d`.
+fn alike(d: &Drawing, src: &Drawing, name: &str, ours: &HashMap<String, String>, known: &mut HashMap<String, bool>, depth: usize) -> bool {
+    let up = name.to_uppercase();
+    if let Some(v) = known.get(&up) {
+        return *v;
+    }
+    let (Some(a), Some(b)) = (ours.get(&up).and_then(|n| d.blocks.get(n)), src.blocks.get(name)) else { return false };
+    if depth > 64 || a.base != b.base || a.entities.len() != b.entities.len() {
+        known.insert(up, false);
+        return false;
+    }
+    known.insert(up.clone(), true); // a block within itself, in a damaged file
+    let plain = |e: &Entity| {
+        let mut e = e.clone();
+        e.handle = Handle(0);
+        if let EntityKind::Hatch(h) = &mut e.kind {
+            h.loops.iter_mut().for_each(|l| l.sources.clear());
+        }
+
+        e
+    };
+    let v = a.entities.iter().zip(b.entities.iter()).all(|(x, y)| plain(x) == plain(y))
+        && b.entities.iter().all(|e| match &e.kind {
+            EntityKind::Insert(i) => {
+                let n = src.blocks.keys().find(|k| k.eq_ignore_ascii_case(&i.block)).cloned();
+                n.is_none_or(|n| alike(d, src, &n, ours, known, depth + 1))
+            }
+            _ => true,
+        });
+    known.insert(up, v);
+    v
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+mod tests {
+    use cadcraft_doc::{Block, Insert, Line, Text, TextStyle};
+
+    use super::*;
+
+    fn put_in(d: &mut Drawing, kind: EntityKind) -> Entity {
+        Entity::new(d.new_handle(), kind)
+    }
+
+    fn line(a: (f64, f64), b: (f64, f64)) -> EntityKind {
+        EntityKind::Line(Line { a: Vec2::new(a.0, a.1).to3(0.0), b: Vec2::new(b.0, b.1).to3(0.0) })
+    }
+
+    /// A sheet as Revit writes one: a plan 100 wide in model space with a door, a layout with a viewport on it and a
+    /// text of a numbered style, and an empty second layout.
+    fn sheet(door: f64, width: f64) -> Drawing {
+        let mut d = Drawing::new_metric();
+        d.layouts.clear();
+        d.text_styles.push(TextStyle { name: "Arial_1".into(), width_factor: width, ..d.text_styles[0].clone() });
+        let mut b = Block::new("Door");
+        let e = put_in(&mut d, line((0.0, 0.0), (door, 0.0)));
+        b.entities.push(e);
+        d.blocks.insert("Door".into(), Arc::new(b));
+        let e = put_in(&mut d, line((0.0, 0.0), (100.0, 50.0)));
+        d.model.push(e);
+        let insert: Insert = serde_json::from_value(serde_json::json!({"block": "Door", "insert": {"x": 10.0, "y": 10.0, "z": 0.0}})).unwrap();
+        let e = put_in(&mut d, EntityKind::Insert(insert));
+        d.model.push(e);
+        let mut l = Layout::new("Layout1", 1);
+        let v = Viewport { id: 2, view_center: Vec2::new(50.0, 25.0), view_height: 50.0, width: 20.0, height: 10.0, ..Viewport::default() };
+        let e = put_in(&mut d, EntityKind::Viewport(v));
+        l.entities.push(e);
+        let text: Text = serde_json::from_value(
+            serde_json::json!({"insert": {"x": 1.0, "y": 1.0, "z": 0.0}, "height": 2.0, "value": "Rev A", "style": "Arial_1"}),
+        )
+        .unwrap();
+        let e = put_in(&mut d, EntityKind::Text(text));
+        l.entities.push(e);
+        d.layouts.push(l);
+        d.layouts.push(Layout::new("Layout2", 2));
+        d
+    }
+
+    fn joined(sheets: Vec<(&str, Drawing)>) -> Drawing {
+        let d = join(sheets.into_iter().map(|(n, d)| Sheet { name: n.into(), drawing: d }).collect()).unwrap();
+        // As it comes back from the file.
+        let v = cadcraft_io::Version::for_acadver("AC1032").unwrap();
+        let bytes = cadcraft_io::write_with(&d, "a.dwg", &cadcraft_io::SaveOptions { version: Some(v), binary: false }).unwrap();
+        crate::read(&bytes, "a.dwg").unwrap()
+    }
+
+    fn views(l: &Layout) -> Vec<Viewport> {
+        l.entities.iter().filter_map(|e| if let EntityKind::Viewport(v) = &e.kind { Some(v.clone()) } else { None }).filter(|v| v.id != 1).collect()
+    }
+
+    #[test]
+    fn a_tab_a_sheet_and_each_viewport_on_its_own_plan() {
+        let d = joined(vec![("A-101", sheet(9.0, 1.0)), ("A-102", sheet(9.0, 1.0)), ("A-101", sheet(9.0, 1.0))]);
+        let names: Vec<&str> = d.layouts.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["A-101", "A-102", "A-101 (2)"]);
+        assert_eq!(d.model.len(), 6);
+        let at: Vec<f64> = d.layouts.iter().map(|l| views(l)[0].view_center.x - 50.0).collect();
+        assert_eq!(at[0], 0.0);
+        assert!(at[1] > 100.0 && at[2] - at[1] > 100.0, "{at:?}");
+        // The plan is where its viewport looks, and grids stay in line: nothing moves in Y.
+        let starts: Vec<Vec2> = d.model.iter().filter_map(|e| if let EntityKind::Line(l) = &e.kind { Some(l.a.xy()) } else { None }).collect();
+        assert_eq!(starts, at.iter().map(|x| Vec2::new(*x, 0.0)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn what_is_the_same_is_one_and_what_differs_keeps_its_own() {
+        let d = joined(vec![("1", sheet(9.0, 1.0)), ("2", sheet(9.0, 1.0)), ("3", sheet(12.0, 0.8))]);
+        assert_eq!(d.blocks.keys().filter(|k| k.starts_with("Door")).count(), 2);
+        let widths: Vec<f64> = d
+            .layouts
+            .iter()
+            .flat_map(|l| l.entities.iter())
+            .filter_map(|e| if let EntityKind::Text(t) = &e.kind { Some(t.style.clone()) } else { None })
+            .map(|s| d.text_styles.iter().find(|x| x.name == s).unwrap().width_factor)
+            .collect();
+        assert_eq!(widths, [1.0, 1.0, 0.8]);
+        let doors: Vec<f64> =
+            d.model.iter().filter_map(|e| if let EntityKind::Insert(i) = &e.kind { Some(d.extents_of(&i.block)) } else { None }).collect();
+        assert_eq!(doors, [9.0, 9.0, 12.0]);
+    }
+
+    trait DoorWidth {
+        fn extents_of(&self, block: &str) -> f64;
+    }
+    impl DoorWidth for Drawing {
+        fn extents_of(&self, block: &str) -> f64 {
+            let b = &self.blocks[block];
+            let EntityKind::Line(l) = &b.entities.iter().next().unwrap().kind else { panic!("a line") };
+            l.b.x
+        }
+    }
+
+    #[test]
+    fn a_tab_is_on_a_page_of_its_sheets_size() {
+        let mut a1 = sheet(9.0, 1.0);
+        a1.header.set_i64("INSUNITS", 4);
+        let e = put_in(&mut a1, line((0.0, 0.0), (841.0, 594.0)));
+        a1.layouts[0].entities.push(e);
+        let mut odd = sheet(9.0, 1.0);
+        odd.header.set_i64("INSUNITS", 4);
+        let e = put_in(&mut odd, line((0.0, 0.0), (500.0, 900.0)));
+        odd.layouts[0].entities.push(e);
+        let d = joined(vec![("1", a1), ("2", odd)]);
+        let p: Vec<_> = d.layouts.iter().map(|l| (l.page.width_mm, l.page.height_mm, l.page.landscape)).collect();
+        assert_eq!(p, [(594.0, 841.0, true), (500.0, 900.0, false)]);
+        assert!(d.layouts[0].page.paper.contains("A1"), "{}", d.layouts[0].page.paper);
+    }
+
+    #[test]
+    fn a_drawing_with_no_sheet_is_refused_by_its_name() {
+        let e = join(vec![Sheet { name: "A-9".into(), drawing: Drawing::new_metric() }]).unwrap_err();
+        assert!(e.contains("A-9"), "{e}");
+    }
+}
