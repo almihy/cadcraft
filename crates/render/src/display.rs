@@ -76,6 +76,10 @@ pub struct DPrim {
     /// Colour 7 (directly, by layer or by block): drawn white on a dark background and black on
     /// a light one, see [`DPrim::display_rgb`]. Other colours keep their RGB.
     pub aci7: bool,
+    /// The fill of an area (a solid or gradient hatch, a hatch's or a cell's background), which
+    /// lines and text are drawn over: on a dark background a light one is drawn dark, see
+    /// [`DPrim::display_rgb`]. Filled text, arrowheads and wide lines are not areas.
+    pub area: bool,
     /// Lineweight in mm (0 = thinnest).
     pub lw: f32,
     /// Transparency in percent (0 = opaque, at most 90): the object's own, its layer's when
@@ -140,6 +144,9 @@ impl PlotText {
 impl DPrim {
     /// The colour to draw with on `background`.
     pub fn display_rgb(&self, background: Rgb) -> Rgb {
+        if self.area && !self.aci7 {
+            return cadcraft_color::area_rgb(self.color, background);
+        }
         cadcraft_color::display_rgb(self.color, self.aci7, background)
     }
     /// The opacity to draw with: 255 when opaque, down to 26 at 90 % transparency.

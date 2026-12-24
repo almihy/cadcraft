@@ -105,7 +105,17 @@ mod tests {
     fn line(list: &mut DisplayList, a: Vec2, b: Vec2) {
         let start = list.verts.len() as u32;
         list.verts.extend([a, b]);
-        list.prims.push(DPrim { handle: Handle(1), color: Rgb(0, 0, 0), aci7: true, lw: 0.0, transparency: 0, kind: Kind::Polyline, start, len: 2 });
+        list.prims.push(DPrim {
+            handle: Handle(1),
+            color: Rgb(0, 0, 0),
+            aci7: true,
+            area: false,
+            lw: 0.0,
+            transparency: 0,
+            kind: Kind::Polyline,
+            start,
+            len: 2,
+        });
         list.bounds = Bounds2::from_points(list.verts.iter().copied());
     }
 

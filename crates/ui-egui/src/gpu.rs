@@ -838,7 +838,17 @@ mod tests {
             tris: vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)],
             ..Default::default()
         };
-        let p = |kind, start, len, lw| DPrim { handle: Handle(1), color: Rgb(255, 255, 255), aci7: true, lw, transparency: 0, kind, start, len };
+        let p = |kind, start, len, lw| DPrim {
+            handle: Handle(1),
+            color: Rgb(255, 255, 255),
+            aci7: true,
+            area: false,
+            lw,
+            transparency: 0,
+            kind,
+            start,
+            len,
+        };
         l.prims =
             vec![p(Kind::Polyline, 0, 3, 0.0), p(Kind::Tris, 0, 3, 0.0), p(Kind::Point, 3, 1, 0.0), p(Kind::Infinite { ray: false }, 0, 2, 0.0)];
         for v in l.verts.clone() {

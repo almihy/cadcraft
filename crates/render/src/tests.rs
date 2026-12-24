@@ -1057,7 +1057,7 @@ fn push_prim(l: &mut DisplayList, kind: Kind, color: Rgb, transparency: u8, lw: 
     for p in pts.iter().filter(|p| p.is_finite() && p.x.abs() < 1e6) {
         l.bounds.add(*p);
     }
-    l.prims.push(DPrim { handle: VIEWPORT_CONTENT, color, aci7: false, lw, transparency, kind, start, len: pts.len() as u32 });
+    l.prims.push(DPrim { handle: VIEWPORT_CONTENT, color, aci7: false, area: false, lw, transparency, kind, start, len: pts.len() as u32 });
 }
 
 /// Hairline polylines with the same paint are stroked as one path; the pixels must be exactly

@@ -231,6 +231,7 @@ fn draw_vp_mask(c: &mut VpContent, p: &egui::Painter, outline: &[Vec2], xf_paper
             handle: Handle(0),
             color: Rgb(0, 0, 0),
             aci7: false,
+            area: false,
             lw: 0.0,
             transparency: 0,
             kind: Kind::Tris,
