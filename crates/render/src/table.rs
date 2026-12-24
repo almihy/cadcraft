@@ -391,7 +391,7 @@ pub(crate) fn draw(b: &mut Builder, ctx: &Ctx, t: &Table, rgb: Ink, lw: f32) {
     if b.opts.fill {
         for f in &g.fills {
             let [a, bb, c, dd] = f.corners;
-            b.tris(ctx, style_ink(f.color, rgb), &[a, bb, c, a, c, dd]);
+            b.area(ctx, style_ink(f.color, rgb), &[a, bb, c, a, c, dd]);
         }
     }
     for l in &g.lines {

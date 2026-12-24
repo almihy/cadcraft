@@ -182,6 +182,7 @@ impl<'a> Builder<'a> {
             handle: ctx.top,
             color: color.rgb,
             aci7: color.aci7,
+            area: false,
             lw,
             transparency: self.transparency,
             kind: Kind::Polyline,
@@ -221,12 +222,21 @@ impl<'a> Builder<'a> {
             handle: ctx.top,
             color: color.rgb,
             aci7: color.aci7,
+            area: false,
             lw: 0.0,
             transparency: self.transparency,
             kind: Kind::Image { index },
             start,
             len: 4,
         });
+    }
+    /// The fill of an area that lines and text are drawn over ([`DPrim::area`]).
+    fn area(&mut self, ctx: &Ctx, color: Ink, tris: &[Vec2]) {
+        let at = self.list.prims.len();
+        self.tris(ctx, color, tris);
+        for p in self.list.prims.iter_mut().skip(at) {
+            p.area = true;
+        }
     }
     fn tris(&mut self, ctx: &Ctx, color: Ink, tris: &[Vec2]) {
         self.tris_at(ctx, color, tris, ctx.xf);
@@ -247,6 +257,7 @@ impl<'a> Builder<'a> {
             handle: ctx.top,
             color: color.rgb,
             aci7: color.aci7,
+            area: false,
             lw: 0.0,
             transparency: self.transparency,
             kind: Kind::Tris,
@@ -307,6 +318,7 @@ impl<'a> Builder<'a> {
             handle: ctx.top,
             color: color.rgb,
             aci7: color.aci7,
+            area: false,
             lw: 0.0,
             transparency: self.transparency,
             kind: Kind::Point,
@@ -323,6 +335,7 @@ impl<'a> Builder<'a> {
             handle: ctx.top,
             color: color.rgb,
             aci7: color.aci7,
+            area: false,
             lw: 0.0,
             transparency: self.transparency,
             kind: Kind::Infinite { ray },

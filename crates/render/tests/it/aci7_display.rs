@@ -62,6 +62,39 @@ fn cases() -> (Drawing, Vec<(&'static str, Rgb, Rgb)>) {
     (d, out)
 }
 
+/// Pale fills of rooms are drawn dark on the dark canvas, so the white lines and text over them
+/// show; the paper keeps them, and so does a light solid that is no area (an arrowhead).
+#[test]
+fn a_pale_area_is_dark_on_the_dark_canvas() {
+    let mut d = Drawing::new_imperial();
+    let pale = Rgb(0xfa, 0xef, 0xe4);
+    let common = Common { color: Color::True(pale), ..Default::default() };
+    let vertices = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)].map(|(x, y)| cadcraft_geom::PolyVertex::new(Vec2::new(x, y))).to_vec();
+    let hatch = cadcraft_doc::Hatch {
+        pattern: "SOLID".into(),
+        solid: true,
+        loops: vec![cadcraft_doc::HatchLoop { vertices, outer: true, sources: Vec::new(), flags: 0 }],
+        scale: 1.0,
+        angle: 0.0,
+        associative: false,
+        style: 0,
+        elevation: 0.0,
+        gradient: None,
+        origin: Vec2::ZERO,
+        background: None,
+        pattern_lines: Vec::new(),
+    };
+    d.add(&Space::Model, common, EntityKind::Hatch(hatch)).unwrap();
+    let l = build(&d, &Space::Model, &Options::default());
+    let p = l.prims.first().unwrap();
+    assert!(p.area);
+    assert_eq!(p.display_rgb(WHITE), pale);
+    assert_eq!(p.display_rgb(DARK), cadcraft_color::area_rgb(pale, DARK));
+    assert!(p.display_rgb(DARK).luma() < 0.35);
+    let solid = cadcraft_render::DPrim { area: false, ..*p };
+    assert_eq!(solid.display_rgb(DARK), pale);
+}
+
 #[test]
 fn only_colour_7_flips_with_the_background() {
     let (d, cases) = cases();
