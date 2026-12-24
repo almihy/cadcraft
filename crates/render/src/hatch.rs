@@ -36,7 +36,9 @@ pub(super) fn draw(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, 
             let tris = fill::triangulate_evenodd(&loops);
             match &h.gradient {
                 Some(g) => gradient(b, ctx, g, layer_color, &tris),
-                None => b.tris(ctx, rgb, &tris),
+                // Lines run together keep their colour, as they have it drawn apart.
+                None if dense => b.tris(ctx, rgb, &tris),
+                None => b.area(ctx, rgb, &tris),
             }
         }
         return;
@@ -44,7 +46,7 @@ pub(super) fn draw(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, 
     if let Some(bg) = h.background
         && b.opts.fill
     {
-        b.tris(ctx, ink(bg, layer_color, ctx.block_color), &fill::triangulate_evenodd(&loops));
+        b.area(ctx, ink(bg, layer_color, ctx.block_color), &fill::triangulate_evenodd(&loops));
     }
     // The area being looked at, in the hatch's units.
     let view = b.opts.view.and_then(|v| {
@@ -225,7 +227,7 @@ const MAX_GRADIENT_TRIS: usize = 200_000;
 fn gradient(b: &mut Builder, ctx: &Ctx, g: &Gradient, layer: Color, tris: &[Vec2]) {
     let c1 = ink(g.color1, layer, ctx.block_color);
     let c2 = ink(g.color2, layer, ctx.block_color);
-    b.tris(ctx, mix(c1, c2, 0.5), tris);
+    b.area(ctx, mix(c1, c2, 0.5), tris);
     let Some(field) = Field::new(g, tris) else { return };
     let mut steps: Vec<Vec<Vec2>> = vec![Vec::new(); GRADIENT_LEVELS];
     let max2 = field.cell * field.cell;
@@ -249,7 +251,7 @@ fn gradient(b: &mut Builder, ctx: &Ctx, g: &Gradient, layer: Color, tris: &[Vec2
         drawn += 1;
     }
     for (k, s) in steps.iter().enumerate() {
-        b.tris(ctx, mix(c1, c2, k as f64 / (GRADIENT_LEVELS - 1) as f64), s);
+        b.area(ctx, mix(c1, c2, k as f64 / (GRADIENT_LEVELS - 1) as f64), s);
     }
 }
 

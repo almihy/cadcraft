@@ -2,8 +2,17 @@ use super::*;
 use cadcraft_render::DPrim;
 
 fn list(handles: &[u64]) -> DisplayList {
-    let prim =
-        |h| DPrim { handle: Handle(h), color: Rgb(255, 255, 255), aci7: true, lw: 0.0, transparency: 0, kind: Kind::Polyline, start: 0, len: 0 };
+    let prim = |h| DPrim {
+        handle: Handle(h),
+        color: Rgb(255, 255, 255),
+        aci7: true,
+        area: false,
+        lw: 0.0,
+        transparency: 0,
+        kind: Kind::Polyline,
+        start: 0,
+        len: 0,
+    };
     DisplayList { prims: handles.iter().map(|&h| prim(h)).collect(), ..Default::default() }
 }
 

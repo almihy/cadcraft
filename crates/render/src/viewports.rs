@@ -383,6 +383,7 @@ fn push_raw(dst: &mut DisplayList, p: &DPrim, kind: Kind, pts: &[Vec2]) {
         handle: p.handle,
         color: p.color,
         aci7: p.aci7,
+        area: p.area,
         lw: p.lw,
         transparency: p.transparency,
         kind,

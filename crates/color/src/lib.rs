@@ -246,9 +246,61 @@ pub fn display_rgb(c: Rgb, aci7: bool, background: Rgb) -> Rgb {
     }
 }
 
+/// Display colour of an area filled with `c` on `background`. The fill of a room or a zone is
+/// picked for white paper, where the lines and text over it are black; on a dark background those
+/// turn white ([`display_rgb`]) and would vanish on a pale fill. So a light fill is drawn dark
+/// there: its hue kept, its lightness turned over, its saturation lowered the paler it was. Pure
+/// colours (ACI 1 to 6) and dark ones keep their RGB, and so does every colour on a light one.
+#[must_use]
+pub fn area_rgb(c: Rgb, background: Rgb) -> Rgb {
+    if background.luma() >= 0.5 {
+        return c;
+    }
+    let [r, g, b] = [c.0, c.1, c.2].map(|v| f64::from(v) / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let light = f64::midpoint(max, min);
+    if light <= 0.5 {
+        return c;
+    }
+    // How pale: 0 a pure colour, 1 white.
+    let pale = (light - 0.5) * 2.0;
+    let saturation = if max > min { (max - min) / (2.0 - max - min) } else { 0.0 };
+    let light_to = 0.5 - AREA_DROP * pale;
+    let chroma = 2.0 * light_to * saturation * (1.0 - pale / 2.0);
+    // Each channel's place between the lowest and the highest is the hue: it stays.
+    let to = |v: f64| {
+        let place = if max > min { (v - min) / (max - min) } else { 0.5 };
+        ((light_to + chroma * (place - 0.5)) * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    Rgb(to(r), to(g), to(b))
+}
+
+/// How far below the middle lightness [`area_rgb`] takes white: to 0.185, near the dark canvas.
+const AREA_DROP: f64 = 0.315;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_areas_are_dark_on_a_dark_background() {
+        let (dark, white) = (Rgb(33, 40, 48), Rgb(255, 255, 255));
+        // A room plan's pale fills: dark enough for white lines and text, told apart by hue.
+        for c in [Rgb(0xfa, 0xef, 0xe4), Rgb(0xe4, 0xfa, 0xe7), Rgb(0xe4, 0xec, 0xfa), Rgb(0xee, 0xeb, 0xd4), white] {
+            let d = area_rgb(c, dark);
+            assert!(d.luma() < 0.35, "{c:?} -> {d:?}");
+            assert_eq!(area_rgb(c, white), c, "paper keeps it");
+        }
+        assert_eq!(area_rgb(Rgb(0xfa, 0xef, 0xe4), dark), Rgb(79, 57, 35));
+        // The darker of two tints of a hue is the lighter there: they still differ.
+        assert!(area_rgb(Rgb(0xee, 0xe1, 0xd4), dark).luma() > area_rgb(Rgb(0xfa, 0xef, 0xe4), dark).luma());
+        // Pure and dark colours stay, with no jump just past them.
+        for i in (1..=6).chain([250, 251]) {
+            assert_eq!(area_rgb(aci_rgb(i), dark), aci_rgb(i), "{i}");
+        }
+        let near = area_rgb(Rgb(255, 4, 4), dark);
+        assert!(near.0 > 250 && near.1 < 6, "{near:?}");
+    }
 
     #[test]
     fn parse_hex_rejects_non_hex_digits() {

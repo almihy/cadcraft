@@ -106,7 +106,7 @@ pub(crate) fn dim_text_fill(b: &mut Builder, ctx: &Ctx, e: &Entity, style: &cadc
         c => c,
     };
     let n = b.list.prims.len();
-    b.tris(ctx, ink(style.text_fill_color, layer_color, own), &[*p0, *p1, *p2, *p0, *p2, *p3]);
+    b.area(ctx, ink(style.text_fill_color, layer_color, own), &[*p0, *p1, *p2, *p0, *p2, *p3]);
     if style.text_fill == 1
         && let Some(p) = b.list.prims.get_mut(n)
     {
