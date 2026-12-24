@@ -48,7 +48,53 @@ pub fn join(sheets: Vec<Sheet>) -> Result<Drawing, String> {
     for s in sheets {
         at = add(&mut d, s, at, &mut taken)?;
     }
+    frames_unprinted(&mut d);
     Ok(d)
+}
+
+/// The layer of the viewports whose own layer holds other things too.
+const FRAMES: &str = "VPORTS";
+
+/// No viewport prints its frame, nor the line it is clipped by, as none is on the sheet in Revit. The layer they are on
+/// is set not to print when nothing else is on it; else they go to one of their own that does not.
+fn frames_unprinted(d: &mut Drawing) {
+    let mut frames: BTreeSet<Handle> = BTreeSet::new();
+    for e in d.layouts.iter().flat_map(|l| l.entities.iter()) {
+        if let EntityKind::Viewport(v) = &e.kind {
+            frames.insert(e.handle);
+            frames.extend(v.clip);
+        }
+    }
+    let on_sheets = d.layouts.iter().flat_map(|l| l.entities.iter()).filter(|e| !frames.contains(&e.handle));
+    let in_blocks = d.blocks.values().flat_map(|b| b.entities.iter());
+    let others: BTreeSet<String> = on_sheets.chain(d.model.iter()).chain(in_blocks).map(|e| e.common.layer.to_uppercase()).collect();
+    // "0" is every drawing's, for whatever comes next.
+    let shared = |layer: &str| layer == "0" || others.contains(&layer.to_uppercase());
+    let mut layouts = std::mem::take(&mut d.layouts);
+    let mut unprinted: BTreeSet<String> = BTreeSet::new();
+    for l in &mut layouts {
+        let own: Vec<(Handle, String)> = l
+            .entities
+            .iter()
+            .filter(|e| frames.contains(&e.handle) && !matches!(&e.kind, EntityKind::Viewport(v) if v.id == 1))
+            .map(|e| (e.handle, e.common.layer.clone()))
+            .collect();
+        for (h, layer) in own {
+            if shared(&layer) {
+                l.entities.modify(h, |e| e.common.layer = FRAMES.into());
+                unprinted.insert(FRAMES.into());
+            } else {
+                unprinted.insert(layer.to_uppercase());
+            }
+        }
+    }
+    d.layouts = layouts;
+    if unprinted.contains(FRAMES) {
+        d.ensure_layer(FRAMES);
+    }
+    for l in d.layers.iter_mut().filter(|l| unprinted.contains(&l.name.to_uppercase())) {
+        l.plot = false;
+    }
 }
 
 /// The layouts with something on them: a file may carry an empty one beside the sheet's.
@@ -623,6 +669,35 @@ mod tests {
         let p: Vec<_> = d.layouts.iter().map(|l| (l.page.width_mm, l.page.height_mm, l.page.landscape)).collect();
         assert_eq!(p, [(594.0, 841.0, true), (500.0, 900.0, false)]);
         assert!(d.layouts[0].page.paper.contains("A1"), "{}", d.layouts[0].page.paper);
+    }
+
+    #[test]
+    fn a_viewports_frame_does_not_print_and_all_else_does() {
+        // One sheet's viewport is on a layer of its own, the other's on the text's.
+        let on = |frame: &str, text: &str| {
+            let mut d = sheet(9.0, 1.0);
+            let mut ents = EntityStore::new();
+            for e in d.layouts[0].entities.iter() {
+                let mut e = (**e).clone();
+                e.common.layer = if matches!(e.kind, EntityKind::Viewport(_)) { frame } else { text }.into();
+                ents.push(e);
+            }
+            d.layouts[0].entities = ents;
+            d.ensure_layer(frame);
+            d.ensure_layer(text);
+            d
+        };
+        let d = joined(vec![("1", on("A-VIEW", "A-TEXT")), ("2", on("A-TEXT", "A-TEXT")), ("3", on("0", "A-TEXT"))]);
+        let layers: Vec<&str> = d
+            .layouts
+            .iter()
+            .flat_map(|l| l.entities.iter())
+            .filter(|e| matches!(&e.kind, EntityKind::Viewport(v) if v.id != 1))
+            .map(|e| e.common.layer.as_str())
+            .collect();
+        assert_eq!(layers, ["A-VIEW", FRAMES, FRAMES]);
+        let prints = |n: &str| d.layers.iter().find(|l| l.name == n).unwrap().plot;
+        assert!(!prints("A-VIEW") && !prints(FRAMES) && prints("A-TEXT") && prints("0"));
     }
 
     #[test]
