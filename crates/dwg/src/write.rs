@@ -117,6 +117,7 @@ pub fn into_document(d: &Drawing, doc: &mut CadDocument, ext: &dyn crate::Extens
     }
     doc.header.handle_seed = doc.header.handle_seed.max(next.get());
     crate::xclip::write(d, doc);
+    crate::vpcolor::write(d, doc);
     image_definitions(d, doc);
     register_apps(doc);
     crate::objects::write_layouts(d, doc);

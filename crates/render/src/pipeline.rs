@@ -101,6 +101,7 @@ pub fn build_layered<'a, I: IntoIterator<Item = &'a Entity>>(d: &Drawing, ents: 
         entity(&mut b, &top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]), e);
     }
     b.list.prim_layers.resize(b.list.prims.len(), NO_LAYER);
+    as_on_sheets(d, &mut b.list);
     b.list
 }
 
@@ -143,6 +144,7 @@ fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> Di
         #[cfg(not(target_arch = "wasm32"))]
         if !paper && !plotting && b.styles.is_none() && store.len() >= 2 * PARALLEL_CHUNK {
             build_parallel(&mut b, d, store);
+            as_on_sheets(d, &mut b.list);
             return b.list;
         }
         let mut viewports = 0usize;
@@ -160,11 +162,40 @@ fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> Di
             entity(&mut b, &top_ctx(d, Mat3::IDENTITY, e.handle, &[], &[]), e);
         }
     }
+    if matches!(space, Space::Model) {
+        as_on_sheets(d, &mut b.list);
+    }
     // A layout is drawn in paper units, so its pens become geometry now.
     if let Some(sheet) = b.list.sheet {
         pen::apply(&mut b.list, sheet.unit_mm);
     }
     b.list
+}
+
+/// Model space's area fills in the colour they have on the sheets, where that is the pale colour
+/// their layer's is the dark form of ([`cadcraft_color::area_rgb`]): a set of sheets joined into
+/// one drawing keeps its fills so, dark for the dark model space of a CAD program and pale in the
+/// layouts' viewports. [`DPrim::display_rgb`] then gives the one or the other by the background.
+fn as_on_sheets(d: &Drawing, list: &mut DisplayList) {
+    let mut pale: Vec<(cadcraft_color::Rgb, cadcraft_color::Rgb)> = Vec::new();
+    for e in d.layouts.iter().flat_map(|l| l.entities.iter()) {
+        let EntityKind::Viewport(v) = &e.kind else { continue };
+        for (name, c) in &v.layer_colors {
+            let Color::True(c) = *c else { continue };
+            let dark = cadcraft_color::area_rgb(c, crate::raster::RasterOptions::DARK_BACKGROUND);
+            if dark != c && !pale.iter().any(|(k, _)| *k == dark) && d.layer(name).is_some_and(|l| l.color == Color::True(dark)) {
+                pale.push((dark, c));
+            }
+        }
+    }
+    if pale.is_empty() {
+        return;
+    }
+    for p in list.prims.iter_mut().filter(|p| p.area && !p.aci7) {
+        if let Some((_, c)) = pale.iter().find(|(dark, _)| *dark == p.color) {
+            p.color = *c;
+        }
+    }
 }
 
 /// Top-level entities per task when a display list is built on all cores.
