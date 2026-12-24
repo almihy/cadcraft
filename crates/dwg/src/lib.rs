@@ -58,6 +58,7 @@ mod read;
 mod styles;
 mod table;
 mod tables;
+mod vpcolor;
 mod write;
 mod xclip;
 

@@ -41,12 +41,15 @@ pub struct Names {
     pub classes: HashMap<String, i32>,
     /// Block references' clips, by the reference's handle.
     pub clips: HashMap<u64, cadcraft_doc::ClipBoundary>,
+    /// Viewports' own layer colours, by the viewport's handle.
+    pub vp_colors: HashMap<u64, Vec<(String, cadcraft_color::Color)>>,
 }
 
 impl Names {
     pub fn of(doc: &acadrust::CadDocument) -> Names {
         let mut n = Names::default();
         n.clips = crate::xclip::read(doc);
+        n.vp_colors = crate::vpcolor::read(doc);
         // Styles are named by their dictionary entries (the DXF reader names them so too); a
         // style's own name stands where it has none.
         let entry_names = |key: &str| -> HashMap<u64, String> {
@@ -893,7 +896,7 @@ fn viewport(v: &ae::Viewport, names: &Names) -> Viewport {
         id: u32::try_from(v.id).ok().filter(|i| (1..=32767).contains(i)).unwrap_or(0),
         locked: v.status.locked,
         frozen_layers: v.frozen_layers.iter().filter_map(|l| names.layers.get(&l.value()).cloned()).filter(|n| seen.insert(up(n))).collect(),
-        layer_colors: Vec::new(),
+        layer_colors: names.vp_colors.get(&v.common.handle.value()).cloned().unwrap_or_default(),
         clip: (v.status.non_rectangular_clipping && !v.clip_boundary_handle.is_null()).then(|| h(v.clip_boundary_handle)),
         on: !v.status.is_off,
         twist,
