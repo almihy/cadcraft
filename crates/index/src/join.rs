@@ -9,11 +9,14 @@
 //! already there is the same one when it draws the same, and is given a name of its own when it does not: Revit numbers
 //! its text styles anew in each file, so one name may be two widths of letter, and two sheets may each have a block of
 //! one name. Neither is drawn as the other's.
+//!
+//! The model's light fills (a plan's rooms, coloured for white paper) are dark in model space and as they were on the
+//! sheets ([`fills_by_ground`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use cadcraft_color::Color;
+use cadcraft_color::{Color, Rgb};
 use cadcraft_doc::{
     BlockBoundsCache, Drawing, Entity, EntityKind, EntityStore, Handle, Layer, Layout, Lineweight, PageSetup, Space, Viewport, entity_bounds_cached,
 };
@@ -48,8 +51,111 @@ pub fn join(sheets: Vec<Sheet>) -> Result<Drawing, String> {
     for s in sheets {
         at = add(&mut d, s, at, &mut taken)?;
     }
+    fills_by_ground(&mut d);
     frames_unprinted(&mut d);
     Ok(d)
+}
+
+/// Model space is dark in a CAD program and a sheet is white, and the lines and text over a fill are white on the one
+/// and black on the other: a room's pale fill, right on the sheet, hides them in model space. So each light fill of the
+/// model goes by its layer's colour, on a layer of its own for each colour, which is dark; and each sheet's viewport has
+/// that layer in the pale colour, so the sheets are as Revit drew them. A fill in a block a sheet draws too stays.
+fn fills_by_ground(d: &mut Drawing) {
+    let ground = cadcraft_render::raster::RasterOptions::DARK_BACKGROUND;
+    let layers: HashMap<String, Layer> = d.layers.iter().map(|l| (l.name.to_uppercase(), l.clone())).collect();
+    let mut taken: BTreeSet<String> = layers.keys().cloned().collect();
+    // The new layers, by the layer the fills were on and their colour: each with that layer's name.
+    let mut new: BTreeMap<(String, u32), (Layer, String, Rgb)> = BTreeMap::new();
+    let mut moved = |e: &Entity| -> Option<String> {
+        let EntityKind::Hatch(h) = &e.kind else { return None };
+        if !(h.solid || h.pattern.eq_ignore_ascii_case("SOLID")) || h.gradient.is_some() {
+            return None;
+        }
+        let on = layers.get(&e.common.layer.to_uppercase())?;
+        let own = if e.common.color == Color::ByLayer { on.color } else { e.common.color };
+        let pale = match own {
+            Color::True(c) => c,
+            Color::Index(i) if i != 7 => cadcraft_color::aci_rgb(i),
+            _ => return None,
+        };
+        let dark = cadcraft_color::area_rgb(pale, ground);
+        // On layer 0 a block's fill is on the layer of the block.
+        if dark == pale || on.name == "0" {
+            return None;
+        }
+        let (layer, ..) = new.entry((on.name.to_uppercase(), pale.to_u32())).or_insert_with(|| {
+            let name = free(&format!("{}-{}", on.name, pale.hex().trim_start_matches('#').to_uppercase()), &mut taken);
+            (Layer { name, color: Color::True(dark), ..on.clone() }, on.name.clone(), pale)
+        });
+        Some(layer.name.clone())
+    };
+    let mut refill = |s: &EntityStore| -> Option<EntityStore> {
+        let mut any = false;
+        let mut out = EntityStore::new();
+        for e in s.iter() {
+            let mut e = (**e).clone();
+            if let Some(layer) = moved(&e) {
+                (e.common.layer, e.common.color) = (layer, Color::ByLayer);
+                any = true;
+            }
+            out.push(e);
+        }
+        any.then_some(out)
+    };
+    if let Some(m) = refill(&d.model) {
+        d.model = m;
+    }
+    let on_model = drawn_by(d, std::iter::once(&d.model));
+    let on_sheets = drawn_by(d, d.layouts.iter().map(|l| &l.entities));
+    for (n, b) in &mut d.blocks {
+        let n = n.to_uppercase();
+        if on_model.contains(&n)
+            && !on_sheets.contains(&n)
+            && let Some(ents) = refill(&b.entities)
+        {
+            Arc::make_mut(b).entities = ents;
+        }
+    }
+    for l in &mut d.layouts {
+        let views: Vec<Handle> = l.entities.iter().filter(|e| matches!(&e.kind, EntityKind::Viewport(v) if v.id != 1)).map(|e| e.handle).collect();
+        for h in views {
+            l.entities.modify(h, |e| {
+                let EntityKind::Viewport(v) = &mut e.kind else { return };
+                for (layer, was, pale) in new.values() {
+                    let own = v.layer_colors.iter().find(|(n, _)| n.eq_ignore_ascii_case(was)).map(|(_, c)| *c);
+                    v.layer_colors.push((layer.name.clone(), own.unwrap_or(Color::True(*pale))));
+                    if v.frozen_layers.iter().any(|n| n.eq_ignore_ascii_case(was)) {
+                        v.frozen_layers.push(layer.name.clone());
+                    }
+                }
+            });
+        }
+    }
+    d.layers.extend(new.into_values().map(|(l, ..)| l));
+}
+
+/// The blocks these entities draw, and those within them, by their names in capitals.
+fn drawn_by<'a>(d: &Drawing, stores: impl Iterator<Item = &'a EntityStore>) -> BTreeSet<String> {
+    let names = |s: &EntityStore| -> Vec<String> {
+        let of = |e: &Entity| match &e.kind {
+            EntityKind::Insert(i) => Some(i.block.to_uppercase()),
+            EntityKind::Dimension(x) => x.block.as_ref().map(|b| b.to_uppercase()),
+            EntityKind::MLeader(m) => m.block.as_ref().map(|b| b.block.to_uppercase()),
+            _ => None,
+        };
+        s.iter().filter_map(|e| of(e)).collect()
+    };
+    let blocks: HashMap<String, &EntityStore> = d.blocks.iter().map(|(n, b)| (n.to_uppercase(), &b.entities)).collect();
+    let mut todo: Vec<String> = stores.flat_map(names).collect();
+    let mut out = BTreeSet::new();
+    while let Some(n) = todo.pop() {
+        if let Some(s) = blocks.get(&n)
+            && out.insert(n)
+        {
+            todo.extend(names(s));
+        }
+    }
+    out
 }
 
 /// The layer of the viewports whose own layer holds other things too.
@@ -465,6 +571,13 @@ fn styles_and_blocks(d: &mut Drawing, src: &mut Drawing) -> Names {
 fn block_names(d: &Drawing, src: &Drawing) -> Names {
     let ours: HashMap<String, String> = d.blocks.keys().map(|k| (k.to_uppercase(), k.clone())).collect();
     let is_space = |n: &str| n.to_uppercase().starts_with("*MODEL_SPACE") || n.to_uppercase().starts_with("*PAPER_SPACE");
+    // A dimension's picture is drawn where the dimension is and moves with it (`add`), whatever its name (Revit's are
+    // DIMBLOCK1 and on), so each sheet has its own even where two are alike.
+    let stores = std::iter::once(&src.model).chain(src.layouts.iter().map(|l| &l.entities)).chain(src.blocks.values().map(|b| &b.entities));
+    let pictures: BTreeSet<String> = stores
+        .flat_map(|s| s.iter())
+        .filter_map(|e| if let EntityKind::Dimension(x) = &e.kind { x.block.as_ref().map(|b| b.to_uppercase()) } else { None })
+        .collect();
     // Which of the names both have draw the same, blocks within them too.
     let mut same: HashMap<String, bool> = HashMap::new();
     for n in src.blocks.keys() {
@@ -479,7 +592,7 @@ fn block_names(d: &Drawing, src: &Drawing) -> Names {
         }
         let up = n.to_uppercase();
         match ours.get(&up) {
-            Some(o) if same.get(&up).copied().unwrap_or(false) && !n.starts_with("*D") => {
+            Some(o) if same.get(&up).copied().unwrap_or(false) && !pictures.contains(&up) => {
                 names.insert(up, o.clone());
                 continue;
             }
@@ -611,6 +724,67 @@ mod tests {
 
     fn views(l: &Layout) -> Vec<Viewport> {
         l.entities.iter().filter_map(|e| if let EntityKind::Viewport(v) = &e.kind { Some(v.clone()) } else { None }).filter(|v| v.id != 1).collect()
+    }
+
+    /// A room's pale fill: dark in model space, pale in every viewport, whatever was read or written on the way.
+    #[test]
+    fn a_pale_fill_is_dark_in_the_model_and_pale_on_the_sheets() {
+        use cadcraft_render::{Options, build};
+        let (white, ground) = (Rgb(255, 255, 255), cadcraft_render::raster::RasterOptions::DARK_BACKGROUND);
+        let pale = Rgb(0xfa, 0xef, 0xe4);
+        let filled = || {
+            let mut d = sheet(9.0, 1.0);
+            d.layers.push(Layer { color: Color::Index(3), ..Layer::new("Rooms") });
+            let corner = |x: f64, y: f64| serde_json::json!({"p": {"x": x, "y": y}, "bulge": 0.0});
+            let square = [corner(20.0, 10.0), corner(40.0, 10.0), corner(40.0, 30.0), corner(20.0, 30.0)];
+            let hatch = serde_json::json!({"pattern": "SOLID", "solid": true, "loops": [{"vertices": square, "outer": true}]});
+            let mut e = put_in(&mut d, EntityKind::Hatch(serde_json::from_value(hatch).unwrap()));
+            (e.common.layer, e.common.color) = ("Rooms".into(), Color::True(pale));
+            d.model.push(e);
+            d
+        };
+        let d = joined(vec![("A-101", filled()), ("A-102", filled())]);
+        let dark = cadcraft_color::area_rgb(pale, ground);
+        let layer = d.layer("Rooms-FAEFE4").unwrap();
+        assert_eq!((layer.color, layer.plot), (Color::True(dark), true));
+        let fills: Vec<_> = d.model.iter().filter(|e| matches!(e.kind, EntityKind::Hatch(_))).collect();
+        assert_eq!(fills.len(), 2);
+        assert!(fills.iter().all(|e| e.common.layer == "Rooms-FAEFE4" && e.common.color == Color::ByLayer));
+        for l in &d.layouts {
+            assert_eq!(views(l)[0].layer_colors, [("Rooms-FAEFE4".to_string(), Color::True(pale))], "{}", l.name);
+            let list = build(&d, &Space::Paper(l.name.clone()), &Options::default());
+            assert!(list.prims.iter().any(|p| p.area && p.display_rgb(white) == pale), "{}", l.name);
+        }
+        let model = build(&d, &Space::Model, &Options::default());
+        let areas: Vec<_> = model.prims.iter().filter(|p| p.area).collect();
+        assert_eq!(areas.len(), 2);
+        assert!(areas.iter().all(|p| p.display_rgb(ground) == dark && p.display_rgb(white) == pale));
+    }
+
+    /// Two sheets with a dimension alike, its picture of one name as Revit names them: each keeps its own, by its plan.
+    #[test]
+    fn a_dimension_keeps_its_picture_by_its_own_plan() {
+        let dimensioned = || {
+            let mut d = sheet(9.0, 1.0);
+            let mut b = Block::new("DIMBLOCK1-L4");
+            let e = put_in(&mut d, line((0.0, 60.0), (100.0, 60.0)));
+            b.entities.push(e);
+            d.blocks.insert("DIMBLOCK1-L4".into(), Arc::new(b));
+            let p = |x: f64, y: f64| serde_json::json!({"x": x, "y": y, "z": 0.0});
+            let dim = serde_json::json!({"kind": serde_json::to_value(cadcraft_doc::DimKind::Aligned).unwrap(), "defpt": p(100.0, 60.0),
+                "text_mid": p(50.0, 61.0), "textMid": p(50.0, 61.0), "p14": p(100.0, 0.0), "block": "DIMBLOCK1-L4"});
+            let e = put_in(&mut d, EntityKind::Dimension(serde_json::from_value(dim).unwrap()));
+            d.model.push(e);
+            d
+        };
+        let d = join(vec![Sheet { name: "A-101".into(), drawing: dimensioned() }, Sheet { name: "A-102".into(), drawing: dimensioned() }]).unwrap();
+        let dims: Vec<_> = d.model.iter().filter_map(|e| if let EntityKind::Dimension(x) = &e.kind { Some(x) } else { None }).collect();
+        assert_eq!(dims.len(), 2);
+        for x in dims {
+            let drawn = d.block(x.block.as_ref().unwrap()).unwrap().entities.iter().next().unwrap();
+            let EntityKind::Line(l) = &drawn.kind else { panic!("{:?}", drawn.kind) };
+            assert!((l.b.x - x.defpt.x).abs() < 1e-9, "the picture at {} for a dimension at {}", l.b.x, x.defpt.x);
+        }
     }
 
     #[test]
